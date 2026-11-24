@@ -117,8 +117,8 @@ def publishable_problems(folder: Path) -> list[str]:
     return out
 
 
-# Omarchy 4.0.2's Text rule (shell/plugins/bar/widgets/ActiveWindow.qml:32, shell/Ui/
-# WidgetButton.qml:77; its scan lives in Omarchy's git repository, not the package): a runtime
+# Omarchy 4.5.0-3's Text rule (shell/plugins/bar/widgets/ActiveWindow.qml:33, shell/Ui/
+# WidgetButton.qml:119; its scan lives in Omarchy's git repository, not the package): a runtime
 # string renders markup under Qt's AutoText. Blunter here: every Text block declares the line.
 TEXT_BLOCK = re.compile(r"(?:^|[:\s])(?:[A-Za-z_]\w*\.)?Text\s*\{")
 COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|//.*$""")
@@ -142,9 +142,9 @@ def text_format_problems(path: Path) -> list[str]:
     return out
 
 
-# Ui/PluginBarApi.qml and services/PluginShellApi.qml (Omarchy 4.0.3-1): the facades an
+# Ui/PluginBarApi.qml and services/PluginShellApi.qml (Omarchy 4.5.0-3): the facades an
 # INSTALLED third-party widget gets in place of the host Bar and ShellRoot (plugins/bar/
-# Bar.qml:2002-2003, shell.qml:739-743). Their public members are the whole contract;
+# Bar.qml:2836-2837, shell.qml:709-711). Their public members are the whole contract;
 # anything else a widget reads off `bar` is undefined at runtime and says nothing. Where
 # Omarchy is installed the real files are read and the pins checked against them.
 PLUGIN_BAR_API = (

@@ -248,7 +248,10 @@ pick_device() {
             warn "$path is LUKS${ver:-?} — not eligible, LUKS2 is required"
             continue
         fi
-        [[ -n $uuid ]] || { [[ -n $DEVICE ]] && die "$path has no UUID"; continue; }
+        # The UUID goes into a drop-in root sources, and lsblk hands on a header's bytes as written
+        # there, quotes and `$(` included: the canonical form only (cryptsetup writes no other).
+        [[ $uuid =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]] ||
+            { [[ -n $DEVICE ]] && die "$path has no UUID of the canonical form"; continue; }
         cands+=("$path $uuid")
     done
     if [[ -n $DEVICE ]]; then

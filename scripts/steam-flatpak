@@ -27,7 +27,9 @@
 # inside the folder picked, and the sandbox shows no parent to pick. Native Steam's own entry,
 # contentid included, goes into the Flatpak's list — which its first start writes and its exit
 # rewrites, so only once that list exists and while the Flatpak is not running. A library is
-# granted from either list, so a re-run once native Steam is removed keeps the ones it brought.
+# granted from native Steam's list or from the grants an earlier run left in the override, so a
+# re-run once native Steam is removed keeps the ones it brought — never from the Flatpak's own list,
+# which anything inside the sandbox can write: a path named there would be granted, $HOME included.
 # Usage: steam-flatpak
 set -euo pipefail
 : "${_HYPRCONF_NVIDIA_VERSION:=/sys/module/nvidia/version}"
@@ -51,16 +53,26 @@ if [[ -r $_HYPRCONF_NVIDIA_VERSION ]]; then
     grep -qx "$gl" <<<"$runtimes" || die "Flathub has no $gl for driver $nv yet — rerun once it does"
 fi
 
+paths() { sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' "$1/steamapps/libraryfolders.vdf" 2>/dev/null || true; }
+# What an earlier run granted, read before the reset below from the override, which lives outside
+# the sandbox. One of those whose drive is out stays granted (Flatpak skips an absent path), or a
+# re-run with native Steam gone would lose it for good.
+record=$(flatpak override --user --show "$app" | sed -n 's/^filesystems=//p' | tr ';' '\n' | { grep '^/' || true; })
+trusted=$'\n'$(paths "$native")$'\n'$record$'\n'
 libraries=() granted=()
 while read -r path; do
     [[ $path == "$native" || $path == "$flat" ]] && continue
-    if [[ -d $path ]]; then
+    if [[ $trusted != *$'\n'"$path"$'\n'* ]]; then
+        echo "  library $path is named only in the Flatpak's own list — not granted"
+    elif [[ -d $path ]]; then
         libraries+=("--filesystem=$path") granted+=("$path")
+    elif [[ $'\n'$record$'\n' == *$'\n'"$path"$'\n'* ]]; then
+        libraries+=("--filesystem=$path")
+        echo "  library $path is not mounted — still granted; rerun once it is to register it"
     else
         echo "  library $path is not mounted — left out; rerun once it is"
     fi
-done < <(sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"$/\1/p' \
-    "$native/steamapps/libraryfolders.vdf" "$flat/steamapps/libraryfolders.vdf" 2>/dev/null | awk '!seen[$0]++')
+done < <({ paths "$native"; paths "$flat"; } | awk '!seen[$0]++')
 
 # Before the install, which an override does not need (app/flatpak-builtins-override.c checks the
 # name only, 1.18.2): one rejected stops the run before an app that reaches mounted drives exists.

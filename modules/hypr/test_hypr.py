@@ -115,7 +115,7 @@ def test_every_other_command_bound_is_on_path() -> None:
         if not c.startswith("hyprconf-") and not shutil.which(c)
     ]
     assert not missing, f"bound commands that resolve nowhere: {missing}"
-    # A shortcut the shell does not register falls back to a command (helpers.lua:86):
+    # A shortcut the shell does not register falls back to a command (helpers.lua:87):
     # still bound, but the idiom is only worth its name while the list carries it.
     registered = (OMARCHY / "default/omarchy/shortcuts").read_text().splitlines()
     shortcuts = [" ".join(pair) for pair in SHORTCUT_RE.findall(code)]

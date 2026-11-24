@@ -23,8 +23,8 @@ _get_gap() {
     # in "css" ("3 3 3 3") — verified live with `hyprctl getoption
     # general:gaps_in -j`, which carries no other populated field for these two
     # options; a plain "int" is taken where there is no css. jq is how Omarchy
-    # itself reads `hyprctl getoption -j` (bin/omarchy-capture-screenshot:42), so
-    # it is always installed; anything else — no compositor, a reshaped answer —
+    # itself reads hyprctl's JSON (bin/omarchy-hyprland-monitor-laptop:5) and is in
+    # its base (install/omarchy-base.packages:72); anything else — no compositor, a reshaped answer —
     # stops the run rather than stepping from 0.
     hyprctl getoption "$1" -j 2>/dev/null |
         jq -er '(.css // empty | split(" ")[0] | tonumber) // .int | numbers' 2>/dev/null ||

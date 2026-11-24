@@ -144,7 +144,7 @@ SUDO_CALLERS = {
 
 def test_every_root_write_carries_the_end_of_options_marker() -> None:
     """Nothing an unprivileged process can name may read as an option to a root command:
-    every `sudo` carries ` -- ` (bin/omarchy-hibernation-setup:43,46's shape); `sudo
+    every `sudo` carries ` -- ` (bin/omarchy-hibernation-setup:55,58's shape); `sudo
     udevadm …` takes no path and is the one exemption."""
     callers = set()
     for script in shipped_bash():

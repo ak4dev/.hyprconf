@@ -67,7 +67,7 @@ def test_a_failure_warns_leaves_no_marker_and_does_not_fail_the_run(box, case):
     env = {}
     if (
         case == "mv-lost"
-    ):  # commit's unchecked mv (bin/omarchy-shell-config:59): status 0, nothing written
+    ):  # commit's unchecked mv (bin/omarchy-shell-config:62): status 0, nothing written
         box.stub("omarchy-shell-config", SHELL_CONFIG.replace('mv "$tmp" "$CONFIG_FILE"', "false"))
     elif case == "no-helper":  # a PATH with no omarchy-*: `command -v` fails
         (box.tmp / "bare").mkdir()

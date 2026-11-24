@@ -10,7 +10,6 @@
 # re-applies after every omarchy-update. Nothing else lands in $HOME from here,
 # and no sudo is asked for here: every package and root write is a module's,
 # behind HYPRCONF_NO_SUDO, which --no-packages exports (the hook passes it).
-# Verified against Omarchy 4.0.3-1.
 set -euo pipefail
 : "${OMARCHY_PATH:=/usr/share/omarchy}"   # Omarchy's own, default/bash/env-bootstrap:12,16
 # The curl path's clone — for users too (a fork, a branch under test, another

@@ -27,7 +27,7 @@ sudo_ok() {
         info "--no-packages: $1 left alone"
         return 1
     fi
-    # bin/omarchy-plugin-add:22, narrowed to stdin: `[[ -t 0 && -t 1 ]]` would skip sudo under `| tee log`.
+    # bin/omarchy-plugin-add:23, narrowed to stdin: `[[ -t 0 && -t 1 ]]` would skip sudo under `| tee log`.
     if [[ ! -t 0 && -z $_HYPRCONF_ASSUME_TTY ]]; then
         info "no terminal for sudo — re-run from a terminal for $1"
         return 1

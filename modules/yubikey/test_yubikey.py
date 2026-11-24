@@ -446,15 +446,18 @@ def test_the_recovery_proof_is_its_own_slot_not_any_passphrase(box: Box) -> None
 
 
 # lsblk leaves FSVER empty when blkid cannot tell: the empty field must survive the
-# awk-to-read round trip, or the UUID becomes the version in every diagnostic.
-NOT_LUKS2 = {
+# awk-to-read round trip, or the UUID becomes the version in every diagnostic. A crafted
+# header's UUID reaches lsblk as written, and the limine drop-in that would carry it is
+# sourced by root: anything but the canonical form is refused before it is written.
+INELIGIBLE = {
     "luks1": (f"{DEV} crypto_LUKS 1 {UUID}", DEV, "LUKS2"),
     "empty-fsver": (f"/dev/sdd crypto_LUKS  {UUID2}", "/dev/sdd", "is LUKS? — systemd-cryptenroll needs LUKS2"),
+    "crafted-uuid": ('/dev/sdd crypto_LUKS 2 0"$(id)', "/dev/sdd", "no UUID of the canonical form"),
 }  # fmt: skip
 
 
-@pytest.mark.parametrize(("row", "device", "said"), NOT_LUKS2.values(), ids=NOT_LUKS2)
-def test_enroll_refuses_anything_but_luks2(box: Box, row: str, device: str, said: str) -> None:
+@pytest.mark.parametrize(("row", "device", "said"), INELIGIBLE.values(), ids=INELIGIBLE)
+def test_enroll_refuses_an_ineligible_device(box: Box, row: str, device: str, said: str) -> None:
     box.lsblk = (
         LSBLK_STOCK.replace(f"{DEV} crypto_LUKS 2 {UUID}", row)
         if device == DEV
