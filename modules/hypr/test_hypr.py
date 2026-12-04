@@ -53,6 +53,7 @@ HL_API = (
     "hl.animation",
     "hl.bind",
     "hl.config",
+    "hl.device",
     "hl.dsp.dpms",
     "hl.dsp.focus",
     "hl.dsp.window.float",
@@ -127,8 +128,13 @@ def test_looknfeel_and_input_state_only_deltas() -> None:
     looknfeel = _code(MODULE / "looknfeel.lua")
     assert re.search(r"shadow\s*=\s*\{[^}]*\benabled\s*=\s*true", looknfeel)
     assert not re.search(r"shadow\s*=\s*\{[^}]*\b(range|color|render_power)\b", looknfeel)
+    inputs = _code(MODULE / "input.lua")
     # The gestures.* tuning in input.lua is inert without a gesture bound to it.
-    assert "hl.gesture(" in _code(MODULE / "input.lua")
+    assert "hl.gesture(" in inputs
+    # CapsLock as Return is the built-in keyboard's alone: a kb_* under input would
+    # take Omarchy's layout logic and compose key from every keyboard.
+    assert re.findall(r"\bkb_\w+\s*=.*", inputs) == ['kb_options = "caps:return" })']
+    assert 'hl.device({ name = "at-translated-set-2-keyboard", kb_options' in inputs
 
 
 def test_steam_is_tiled_and_only_the_friends_list_floats() -> None:

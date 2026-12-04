@@ -80,7 +80,8 @@ its own `SUPER+Q`/`W` (close), `SUPER+P` (pseudo), `SUPER+← → ↑ ↓` (focu
 Tighter gaps (3/3), hairline rounding, translucent unfocused windows — `inactive_opacity` 0.8; Omarchy opts terminals
 and a few apps in to `opacity = "0.985 0.96"` (`default/hypr/windows.lua:22-26`, `helpers.lua:327-329`), so those come
 out at ~0.77 unfocused and every other window at exactly 0.8 — blur and shadow on, an easeOutQuint window animation with fading workspaces, cursor-driven dwindle splits,
-natural scroll, a 3-finger workspace swipe, and Steam tiled like every other window (the Friends List stays floating).
+natural scroll, a 3-finger workspace swipe, CapsLock as one more Return on a laptop's built-in keyboard (external keyboards keep
+Omarchy's CapsLock and its Shift+CapsLock compose), and Steam tiled like every other window (the Friends List stays floating).
 Only deltas from `$OMARCHY_PATH/default/hypr/`: each value and its reason are commented where it is set, in
 `looknfeel.lua` and `input.lua`. Border and shadow colours stay with the active Omarchy theme; keyboard layout stays with
 Omarchy's `input.lua` logic.
