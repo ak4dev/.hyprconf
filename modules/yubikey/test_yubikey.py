@@ -1,5 +1,5 @@
 """modules/yubikey — the install link, and bin/hyprconf-yubikey itself.
-The tool enrols a key into the LUKS header and rebuilds the boot images, so every
+The tool enrolls a key into the LUKS header and rebuilds the boot images, so every
 external is a recording stub (the root conftest.py `box`) and every system path a seam.
 """
 
@@ -94,6 +94,7 @@ STUBS = {
         "  [[ -e $FAKE_STATE/password-slot ]] && ks+=('\"0\":{}')\n"
         '  [[ -e $FAKE_STATE/fido2-slot ]] && ks+=(\'"1":{}\') tok+=(\'"0":{"type":"systemd-fido2","keyslots":["1"]}\')\n'
         '  [[ -e $FAKE_STATE/recovery-slot ]] && ks+=(\'"2":{}\') tok+=(\'"1":{"type":"systemd-recovery","keyslots":["2"]}\')\n'
+        '  [[ -e $FAKE_STATE/fido2b-slot ]] && ks+=(\'"3":{}\') tok+=(\'"2":{"type":"systemd-fido2","keyslots":["3"]}\')\n'
         '  (IFS=,; printf \'{"keyslots":{%s},"tokens":{%s}}\\n\' "${ks[*]}" "${tok[*]}")\n'
         "  exit 0\n"
         "fi\n"
@@ -108,6 +109,7 @@ STUBS = {
         '  *" --wipe-slot=password "*) rm -f "$FAKE_STATE/password-slot" ;;\n'
         '  *" --recovery-key "*) touch "$FAKE_STATE/recovery-slot" ;;\n'
         '  *" --password "*) touch "$FAKE_STATE/password-slot" ;;\n'
+        '  *" --unlock-fido2-device=/dev/"*) touch "$FAKE_STATE/fido2b-slot" ;;\n'
         '  *" --fido2-device=auto "*) touch "$FAKE_STATE/fido2-slot" ;;\nesac\nexit 0\n'
     ),
     "mkinitcpio": "exit 0\n",
@@ -156,7 +158,19 @@ STUBS = {
     ),
     "omarchy-pkg-add": "exit 0\n",
     "omarchy-snapshot": 'exit "${FAKE_SNAPSHOT_RC:-0}"\n',
-    "fido2-token": "[[ $1 == -L && -n ${FAKE_TOKENS:-} ]] && printf '%s\\n' \"$FAKE_TOKENS\"\nexit 0\n",
+    # -L: the keys plugged in — keys.0, keys.1, ... in turn when a test plugs and unplugs
+    # between prompts (plug_sequence), else FAKE_TOKENS; -I/-S: a key's PIN, unset while
+    # its nopin.<hidrawN> file is there
+    "fido2-token": (
+        "case $1 in\n"
+        '  -L) n=$(cat "$FAKE_STATE/plug" 2>/dev/null || echo 0)\n'
+        '      if [[ -f $FAKE_STATE/keys.$n ]]; then cat "$FAKE_STATE/keys.$n"; echo $((n + 1)) >"$FAKE_STATE/plug"\n'
+        "      elif [[ -n ${FAKE_TOKENS:-} ]]; then printf '%s\\n' \"$FAKE_TOKENS\"; fi ;;\n"
+        '  -I) if [[ -e $FAKE_STATE/nopin.${2##*/} ]]; then echo "options: rk, up, noclientPin"\n'
+        '      else echo "options: rk, up, clientPin"; fi ;;\n'
+        '  -S) rm -f "$FAKE_STATE/nopin.${2##*/}" ;;\n'
+        "esac\nexit 0\n"
+    ),
     "omarchy-setup-security-fido2": 'echo "OMARCHY FIDO2 SETUP"\nexit 0\n',
 }
 
@@ -396,9 +410,10 @@ def test_enroll_rerun_is_idempotent(box: Box) -> None:
     assert not any(c.startswith("systemd-cryptenroll") for c in box.calls), (
         "every slot already right"
     )
-    # the proofs run again: a re-run never trusts the last one
+    # the key proof runs again: a re-run never trusts the last one
     assert TOKEN_PROOF in box.calls
-    assert f"cryptsetup open --test-passphrase --key-slot=2 {DEV}" in box.calls
+    # the recovery key is not asked for again: no passphrase is left for it to guard
+    assert not any("--key-slot=" in c for c in box.calls)
     assert f"{box.limine_dropin}: already in place" in res.stdout
     assert "no passphrase slot left" in res.stdout
     assert box.dropin.read_text() == dropin_first
@@ -437,8 +452,125 @@ def test_a_failed_proof_keeps_the_passphrase(box: Box, knob: str, said: str, mad
     assert not any("wipe-slot" in c or c.startswith("limine-mkinitcpio") for c in box.calls)
 
 
+KEY_NEW = "/dev/hidraw5: vendor=0x1050, product=0x0407 (Yubico YubiKey OTP+FIDO+CCID)"
+BOTH = f"{TOKEN_LINE}\n{KEY_NEW}"
+ADD_KEY = (
+    "systemd-cryptenroll --unlock-fido2-device=/dev/hidraw3 --fido2-device=/dev/hidraw5 "
+    f"--fido2-with-client-pin=yes {DEV}"
+)
+
+
+def plug_sequence(box: Box, *states: str) -> None:
+    """What fido2-token -L lists at each call in turn: enroll's first look, then one per prompt."""
+    for i, keys in enumerate(states):
+        (box.state / f"keys.{i}").write_text(keys + "\n")
+
+
+def enrolled(box: Box) -> None:
+    assert run(box, "enroll", "--yes", "--device", DEV).returncode == 0
+    box.reset()
+
+
+def add_key(box: Box, *states: str, answers: str = "y\n\n\n\n") -> subprocess.CompletedProcess:
+    plug_sequence(box, *states)
+    return run(box, "enroll", "--yes", "--device", DEV, stdin_text=answers, assume_tty=True)
+
+
+def test_enroll_lists_the_plugged_in_keys_as_a_table(box: Box) -> None:
+    res = run(box, "enroll", "--yes", "--device", DEV)
+    assert res.returncode == 0, res.stderr
+    assert re.search(r"^ +# +DEVICE +ROLE +KEY$", res.stdout, re.M), res.stdout
+    assert re.search(r"^ +1 +/dev/hidraw3 +- +Yubico YubiKey OTP\+FIDO\+CCID$", res.stdout, re.M)
+
+
+def test_a_second_key_is_added_with_the_enrolled_one_unlocking(box: Box) -> None:
+    """No passphrase and no recovery key: the enrolled key, proven first on its own, unlocks for
+    the new one, which is then proven on its own too."""
+    enrolled(box)
+    res = add_key(box, BOTH, TOKEN_LINE, BOTH, KEY_NEW)
+    assert res.returncode == 0, res.stderr
+    calls = box.calls
+    proofs = [i for i, c in enumerate(calls) if c == TOKEN_PROOF]
+    assert len(proofs) == 2 and proofs[0] < calls.index(ADD_KEY) < proofs[1], calls
+    assert slots(box) == {"fido2", "fido2b", "recovery"}
+    assert re.search(r"/dev/hidraw3 +enrolled", res.stdout) and re.search(
+        r"/dev/hidraw5 +new", res.stdout
+    )
+    assert not any("--key-slot=" in c or "--password" in c for c in calls)
+    assert "Boot images rebuilt" in res.stdout
+
+
+def test_a_new_key_without_a_pin_gets_one_before_it_is_enrolled(box: Box) -> None:
+    enrolled(box)
+    (box.state / "nopin.hidraw5").touch()
+    res = add_key(box, BOTH, TOKEN_LINE, BOTH, KEY_NEW)
+    assert res.returncode == 0, res.stderr
+    assert_order(box.calls, "fido2-token -I /dev/hidraw5", "fido2-token -S /dev/hidraw5", ADD_KEY)
+    assert "has no FIDO2 PIN yet" in res.stdout
+
+
+def test_the_key_left_in_at_the_end_must_be_the_new_one(box: Box) -> None:
+    enrolled(box)
+    res = add_key(box, BOTH, TOKEN_LINE, BOTH, TOKEN_LINE, KEY_NEW, answers="y\n\n\n\n\n")
+    assert res.returncode == 0, res.stderr
+    assert "That is the enrolled key" in res.stdout
+
+
+def test_a_prompt_asks_again_until_the_count_is_right_and_q_stops(box: Box) -> None:
+    enrolled(box)
+    res = add_key(box, BOTH, BOTH, answers="y\n\nq\n")
+    assert res.returncode != 0 and "stopped" in res.stderr
+    assert "2 key(s) plugged in, 1 wanted" in res.stdout
+    assert slots(box) == {"fido2", "recovery"} and ADD_KEY not in box.calls
+
+
+def test_adding_a_key_needs_a_terminal(box: Box) -> None:
+    enrolled(box)
+    box.tokens = BOTH
+    res = run(box, "enroll", "--yes", "--device", DEV)
+    assert res.returncode != 0 and "from a terminal" in res.stderr
+    assert "leave one in" in res.stderr
+    assert slots(box) == {"fido2", "recovery"}
+
+
+def test_no_to_adding_a_key_leaves_one_in_and_goes_on_as_a_re_run(box: Box) -> None:
+    """Both keys enrolled and plugged in (a re-run after an update): nothing is enrolled twice."""
+    enrolled(box)
+    res = add_key(box, BOTH, TOKEN_LINE, answers="n\n\n")
+    assert res.returncode == 0, res.stderr
+    assert box.calls.count(TOKEN_PROOF) == 1 and ADD_KEY not in box.calls
+    assert slots(box) == {"fido2", "recovery"} and "Boot images rebuilt" in res.stdout
+
+
+def test_the_first_key_is_enrolled_alone(box: Box) -> None:
+    """systemd-cryptenroll --fido2-device=auto takes exactly one key: refused before any change."""
+    box.tokens = BOTH
+    res = run(box, "enroll", "--yes", "--device", DEV)
+    assert res.returncode != 0 and "plug in only the key to enroll first" in res.stderr
+    _assert_untouched(box, allow=("omarchy-pkg-add",))
+    assert "omarchy-snapshot" not in box.commands
+
+
+def test_the_recovery_key_is_not_asked_for_once_no_passphrase_is_left(box: Box) -> None:
+    """The proof guards the passphrase wipe: with the passphrase already gone a re-run (the
+    boot config refreshed after an Omarchy update) never asks, and says how to test or
+    replace the key — a recovery key that would not unlock changes nothing."""
+    assert run(box, "enroll", "--yes", "--device", DEV).returncode == 0
+    box.dropin.unlink()
+    box.recovery_open_rc = 1
+    box.reset()
+    res = run(box, "enroll", "--yes", "--device", DEV)
+    assert res.returncode == 0, res.stderr
+    assert not any("--key-slot=" in c for c in box.calls), "the recovery key was asked for"
+    assert "--test-passphrase --key-slot=2" in res.stderr
+    assert "--recovery-key --wipe-slot=recovery" in res.stderr
+    assert f"{box.dropin}: written" in res.stdout and "Boot images rebuilt" in res.stdout
+    assert slots(box) == {"fido2", "recovery"}
+    assert not any("--recovery-key" in c or "wipe-slot" in c for c in box.calls), "nothing replaced"
+
+
 def test_an_unreadable_header_is_never_read_as_an_empty_one(box: Box) -> None:
-    """A luksDump that fails (a cancelled sudo prompt) must stop the run: read as "no such slot" it would enrol a second key, or call the passphrase wiped while it still unlocks."""
+    """A luksDump that fails (a cancelled sudo prompt) must stop the run: read as "no such slot" it would enroll a second key, or call the passphrase wiped while it still unlocks."""
     box.env["FAKE_LUKSDUMP_FAILS"] = "1"
     res = run(box, "enroll", "--yes", "--device", DEV)
     assert res.returncode != 0 and "could not read" in res.stderr, res.stderr
@@ -883,7 +1015,7 @@ def test_help_lists_the_subcommands_and_rejects_unknown_args(box: Box) -> None:
         assert re.search(rf"^(usage:)?\s+hyprconf-yubikey {sub}\b", res.stdout, re.M), sub
     assert run(box, "--help").returncode == 0
     assert run(box, "bogus").returncode != 0
-    assert run(box, "enroll", "--enrol").returncode != 0, "one spelling per flag"
+    assert run(box, "enroll", "--enroll").returncode != 0, "one spelling per flag"
     assert box.calls == []
 
 

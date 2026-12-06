@@ -121,15 +121,16 @@ usage() {
     cat <<EOF
 hyprconf-yubikey — FIDO2 key (YubiKey) unlock of the LUKS2 root at boot, on Omarchy
 
-usage: hyprconf-yubikey status                 devices, enrolment and boot-config state (default)
-       hyprconf-yubikey enroll  [options]     enrol the plugged-in key, switch the initramfs to systemd, wipe the passphrase
+usage: hyprconf-yubikey status                 devices, enrollment and boot-config state (default)
+       hyprconf-yubikey enroll  [options]     enroll the plugged-in key (or, two plugged in, add the new one), switch
+                                              the initramfs to systemd, wipe the passphrase
        hyprconf-yubikey disable [options]     undo the boot config (both drop-ins); LUKS slot kept
        hyprconf-yubikey remove  [options]     set a passphrase again, wipe the FIDO2 LUKS slot, then disable
        hyprconf-yubikey sudo                  FIDO2 for sudo/polkit: Omarchy's omarchy-setup-security-fido2
        hyprconf-yubikey help
 
 options (enroll, disable, remove):
-  --device /dev/X   the LUKS2 device to enrol; required when there is more than one
+  --device /dev/X   the LUKS2 device to enroll; required when there is more than one
   --yes             no prompts; required when there is no terminal to confirm on
   --no-snapshot     skip the \`omarchy snapshot create\` taken before the boot config changes
   --allow-non-latin-layout   (enroll) go ahead although $_HYPRCONF_VCONSOLE's XKBLAYOUT
@@ -140,21 +141,29 @@ confirmation, and a kernel cmdline that already fights the drop-in stops it befo
 anything is; cryptdevice= is kept):
   1. libfido2 via omarchy-pkg-add
   2. omarchy snapshot create — the restore point, before anything below changes
-  3. systemd-cryptenroll --fido2-device=auto --fido2-with-client-pin=yes <dev>
-     asks for the LUKS passphrase, the key's FIDO2 PIN, then a touch; then the proofs
+  3. the plugged-in keys, listed as a table (fido2-token -L); a key without a FIDO2 PIN
+     gets one first (fido2-token -S, asked twice). The first key: exactly one plugged in,
+       systemd-cryptenroll --fido2-device=auto --fido2-with-client-pin=yes <dev>
+     asking for the LUKS passphrase, the key's PIN, then a touch. Another key: run
+     enroll with one already enrolled and the new one plugged in beside it, say yes when
+     it asks (a no leaves one key in and goes on as a re-run) — it has you
+     leave only the enrolled key in (proven to open the volume), plug the new one in,
+       systemd-cryptenroll --unlock-fido2-device=<enrolled> --fido2-device=<new> ...
+     (the enrolled key unlocks: no passphrase, no recovery key), and leave only the new
+     key in, proven to open the volume on its own. Then the proofs
      the passphrase wipe (step 7) stands on, each asking again:
        cryptsetup open --test-passphrase --token-only --token-type systemd-fido2 <dev>
                         the key opens the volume — that token type alone, never another
        systemd-cryptenroll --unlock-fido2-device=auto --recovery-key <dev>
                         (only when there is none) prints a recovery key: WRITE IT DOWN
        cryptsetup open --test-passphrase --key-slot=<recovery slot> <dev>
-                        type the recovery key back — it is the only way in without the key
+                        type the recovery key back — it is the only way in without the key;
+                        asked only while a passphrase is left to wipe
   4. omarchy-boot-cmdline set $CMDLINE_GROUP ($LIMINE_DROPIN) — first, so an abort
      between the two drop-ins leaves the inert state (rd.luks.* is ignored by the busybox
      encrypt hook; the systemd hooks without rd.luks.* would poison the next rebuild).
      Omarchy's own tool for a named group of parameters, as its hibernation setup adds
-     resume= (its
-     group, \`omarchy-boot-cmdline set resume\`):
+     resume= (\`omarchy-boot-cmdline set resume\`):
        KERNEL_CMDLINE[default]+=" rd.luks.name=<UUID>=<name> rd.luks.options=<UUID>=fido2-device=auto,token-timeout=0"
      token-timeout=0: the boot waits for the key and never offers a passphrase prompt
      <name> being the mapper the root is opened under, taken from the cmdline limine
@@ -180,7 +189,7 @@ anything is; cryptdevice= is kept):
 at boot: plug the key in, enter its PIN, touch it. There is no passphrase: without the
 key the boot waits for it (token-timeout=0, crypttab(5)). A lost key means a live USB:
 \`cryptsetup open <dev> root\` with the recovery key, then \`hyprconf-yubikey remove\`
-from the installed system, or re-enrol a new key. The key needs a FIDO2 PIN:
+from the installed system, or re-enroll a new key. The key needs a FIDO2 PIN:
 \`fido2-token -S /dev/hidrawN\` sets one (\`fido2-token -L\` lists devices; both from
 libfido2).
 
@@ -341,14 +350,76 @@ install_libfido2() {
     omarchy-pkg-add libfido2 || die "could not install libfido2 (omarchy-pkg-add libfido2)"
 }
 
-# One check, the way Omarchy's own check_fido2_hardware does it
-# (bin/omarchy-setup-security-fido2:10-17: `fido2-token -L` once, return 1).
-check_token() {
-    local tokens
-    tokens=$(fido2-token -L 2>/dev/null)
-    [[ -n $tokens ]] ||
-        die "no FIDO2 device detected (fido2-token -L) — plug the key in (unlock it if needed) and re-run"
-    info "FIDO2 token: ${tokens%%$'\n'*}"
+# The plugged-in FIDO2 keys, "path<TAB>name" a line, from fido2-token -L's
+# "/dev/hidraw1: vendor=0x1050, product=0x0407 (Yubico YubiKey OTP+FIDO+CCID)". Only a
+# /dev/hidrawN path is taken — it reaches a root command; the name, which a USB device
+# reports itself, is only ever printed, its control characters stripped first.
+fido2_keys() {
+    fido2-token -L 2>/dev/null | tr -d '\000-\010\013-\037\177' |
+        sed -nE 's#^(/dev/hidraw[0-9]+): .*\((.*)\)$#\1\t\2#p'
+}
+
+key_count() { grep -c . <<<"$KEYS"; }
+
+# key_table [<enrolled path> <new path>]: KEYS as a numbered table, with their roles once known.
+key_table() {
+    local n=0 path name role
+    printf '  %-3s %-14s %-9s %s\n' "#" "DEVICE" "ROLE" "KEY"
+    while IFS=$'\t' read -r path name; do
+        role=-
+        [[ $path == "${1:-}" ]] && role=enrolled
+        [[ $path == "${2:-}" ]] && role=new
+        printf '  %-3s %-14s %-9s %s\n' $((++n)) "$path" "$role" "$name"
+    done <<<"$KEYS"
+}
+
+# wait_keys <count> <what to do>: asks until exactly <count> keys are plugged in (KEYS).
+wait_keys() {
+    local answer
+    while :; do
+        read -r -p "$2 Then press Enter (q to stop): " answer || die "no answer — stopped"
+        [[ $answer == [qQ]* ]] && die "stopped at your request"
+        KEYS=$(fido2_keys)
+        (($(key_count) == $1)) && return 0
+        info "$(key_count) key(s) plugged in, $1 wanted:"
+        key_table
+    done
+}
+
+# systemd-cryptenroll --fido2-with-client-pin=yes needs a key with a PIN; fido2-token -I
+# lists "noclientPin" until one is set, and -S asks for it twice. Both run as the user:
+# the key's hidraw node is the seat's (uaccess), no root needed.
+ensure_pin() {  # <path>
+    fido2-token -I "$1" 2>/dev/null | grep -qw noclientPin || return 0
+    info "$1 has no FIDO2 PIN yet — set one now (asked twice; the boot asks for it):"
+    fido2-token -S "$1" || die "no PIN was set on $1 — no key was enrolled"
+}
+
+# Another key, with the enrolled one unlocking for it: no passphrase or recovery key is
+# asked for (systemd-cryptenroll(1) --unlock-fido2-device=, whose "auto" cannot pair with
+# --fido2-device=, so both paths are named). Which key is enrolled is proven, not guessed:
+# only it is left plugged in and opens the volume; then the new one joins it, and at the
+# end opens the volume alone.
+add_key() {
+    local old new
+    info "Adding another key — the enrolled one unlocks $DEV for it."
+    wait_keys 1 "Unplug every key except one already enrolled."
+    old=${KEYS%%$'\t'*}
+    prove_token
+    wait_keys 2 "Plug the new key in beside it."
+    new=$(cut -f1 <<<"$KEYS" | grep -vxF -- "$old")
+    [[ $new == /dev/hidraw* && $new != *$'\n'* ]] ||
+        die "the enrolled key is no longer at $old — leave it plugged in, then run enroll again"
+    key_table "$old" "$new"
+    ensure_pin "$new"
+    info "systemd-cryptenroll asks for the enrolled key's PIN and a touch, then the new key's PIN and a touch."
+    run_root systemd-cryptenroll --unlock-fido2-device="$old" --fido2-device="$new" --fido2-with-client-pin=yes "$DEV" ||
+        die "systemd-cryptenroll could not add the new key — nothing else was changed"
+    info "$DEV: the new key is enrolled — now proving it opens $DEV on its own."
+    while wait_keys 1 "Unplug the enrolled key, leaving only the new one."; [[ ${KEYS%%$'\t'*} != "$new" ]]; do
+        info "That is the enrolled key — the new one ($new) stays in."
+    done
+    prove_token
 }
 
 # `omarchy snapshot create` (route -> omarchy-snapshot per `omarchy commands --json`; it
@@ -611,21 +682,45 @@ cmd_enroll() {
         die "$_HYPRCONF_LIMINE_DEFAULT assigns KERNEL_CMDLINE[default] with = — that replaces every parameter the drop-ins in $_HYPRCONF_LIMINE_CONF_D add, Omarchy's included (/etc/limine-entry-tool.conf: \"/etc/default/limine overrides any drop-in configs\"), so $LIMINE_DROPIN could never reach the kernel; make it += first"
     info "Device: $DEV (LUKS2, UUID $DEV_UUID)"
     info "Kernel parameters ($LIMINE_DROPIN): $(limine_params "$DEV_UUID" "$MAPPER")"
-    confirm "Enrol the plugged-in FIDO2 key as the only way to unlock $DEV at boot (installs libfido2, snapshot, LUKS slot, recovery key, initramfs drop-in, cmdline drop-in, omarchy-boot-rebuild, then WIPES every passphrase slot)?"
+    confirm "Make the FIDO2 key the way to unlock $DEV at boot (installs libfido2, snapshot, enrolls the plugged-in key — or, with two plugged in, adds the new one — recovery key, initramfs drop-in, cmdline drop-in, omarchy-boot-rebuild, then WIPES any passphrase slot left)?"
     install_libfido2
-    check_token
-    take_snapshot
+    KEYS=$(fido2_keys)
+    [[ -n $KEYS ]] || die "no FIDO2 key detected (fido2-token -L) — plug the key in (unlock it if needed) and re-run"
+    info "FIDO2 keys plugged in:"
+    key_table
     luks_meta
+    if [[ -z $(token_slots systemd-fido2 <<<"$META") ]]; then
+        (($(key_count) == 1)) ||
+            die "plug in only the key to enroll first — then run enroll again with the second beside it to add that one"
+        ensure_pin "${KEYS%%$'\t'*}"
+    fi
+    take_snapshot
     if [[ -n $(token_slots systemd-fido2 <<<"$META") ]]; then
-        info "$DEV: a FIDO2 token is already enrolled — keeping it (to add another key:" \
-            "sudo systemd-cryptenroll --fido2-device=auto --fido2-with-client-pin=yes $DEV)"
+        info "$DEV: a FIDO2 key is already enrolled — keeping it"
+        if (($(key_count) > 1)); then
+            # Asked even under --yes: with every plugged-in key enrolled already, a yes would
+            # enroll one of them twice. A no leaves one key in and goes on as a re-run does.
+            [[ -t 0 && -t 1 ]] || [[ -n $_HYPRCONF_ASSUME_TTY ]] ||
+                die "$(key_count) keys are plugged in — leave one in, or run enroll from a terminal to add the other"
+            local answer
+            read -r -p "$(key_count) keys are plugged in. Add one that is not enrolled yet as another key? [y/N] " answer || answer=
+            if [[ $answer == [yY]* ]]; then
+                add_key
+            else
+                wait_keys 1 "Unplug every key except one already enrolled."
+                prove_token
+            fi
+        else
+            prove_token
+            info "To add another key: run enroll again with it plugged in beside this one."
+        fi
     else
         info "systemd-cryptenroll will ask for the LUKS passphrase, the key's FIDO2 PIN, then a touch."
         run_root systemd-cryptenroll --fido2-device=auto --fido2-with-client-pin=yes "$DEV" ||
             die "systemd-cryptenroll failed — nothing else was changed"
-        info "$DEV: FIDO2 token enrolled"
+        info "$DEV: FIDO2 key enrolled"
+        prove_token
     fi
-    prove_token
     ensure_recovery_key
     # Cmdline drop-in first, hooks drop-in second: an abort between the two must leave
     # the inert state. rd.luks.* with the busybox encrypt hook is ignored (the header's
@@ -656,7 +751,9 @@ prove_token() {
 
 # One recovery key: created only when the header has none (unlocked with the key, so it
 # works on a box whose passphrase is already gone), and always typed back against its
-# own slot — the one test the old passphrase cannot pass.
+# own slot — the one test the old passphrase cannot pass. The proof guards the passphrase
+# wipe, so it is asked for only while a passphrase slot is left to wipe; with none left it
+# would protect nothing, and the run says how to test or replace the key instead.
 ensure_recovery_key() {
     local slots
     luks_meta
@@ -671,6 +768,10 @@ ensure_recovery_key() {
         [[ -n $slots ]] || die "no recovery key in $DEV's header after enrolling one — no passphrase was wiped"
     else
         info "$DEV: a recovery key is already enrolled (keyslot ${slots%% *}) — keeping it"
+    fi
+    if [[ -z $(password_slots <<<"$META") ]]; then
+        warn "not asking for the recovery key: no passphrase is left to wipe. Without the key it is the only way in — test it: sudo cryptsetup open --test-passphrase --key-slot=${slots%% *} $DEV; replace it (the key unlocks, a new one is printed, the old slot goes): sudo systemd-cryptenroll --unlock-fido2-device=auto --recovery-key --wipe-slot=recovery $DEV"
+        return 0
     fi
     info "Type the recovery key to prove it was written down (keyslot ${slots%% *}):"
     run_root cryptsetup open --test-passphrase --key-slot="${slots%% *}" "$DEV" ||
