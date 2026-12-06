@@ -390,7 +390,7 @@ wait_keys() {
 # lists "noclientPin" until one is set, and -S asks for it twice. Both run as the user:
 # the key's hidraw node is the seat's (uaccess), no root needed.
 ensure_pin() {  # <path>
-    fido2-token -I "$1" 2>/dev/null | grep -qw noclientPin || return 0
+    grep -qw noclientPin < <(fido2-token -I "$1" 2>/dev/null) || return 0
     info "$1 has no FIDO2 PIN yet — set one now (asked twice; the boot asks for it):"
     fido2-token -S "$1" || die "no PIN was set on $1 — no key was enrolled"
 }
