@@ -8,8 +8,8 @@
 # checkout of one module brings it along, beside that module's directory.
 #
 # Seams, stated once for all of them: ~/.config/omarchy/plugins/<id>, a folder the
-# third-party scan follows through a symlink (shell/services/PluginRegistry.qml:775-776)
-# while `inotifywait -r` never descends one (:727-737) — hence the explicit
+# third-party scan follows through a symlink (shell/services/PluginRegistry.qml:800-801)
+# while `inotifywait -r` never descends one (:739-749) — hence the explicit
 # rescan every run, which is what picks a `git pull` up. The enable carries NO
 # placement: that is what lets a clonedFrom copy keep the stock widget's slot
 # (:561-566; a --section would move it straight back out, :577-578) and leaves
@@ -28,14 +28,14 @@ rescan() { omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true; }
 on_bar() { jq -e --arg id "$1" "$ids | any(. == \$id)" "$json" >/dev/null 2>&1; }
 
 # The swap a disable does — the clone's entry back to the id it took the slot
-# from, its other settings kept (PluginRegistry.qml:587 -> restoreCloneSource:460-484),
+# from, its other settings kept (PluginRegistry.qml:591 -> restoreCloneSource:460-484),
 # or a plain splice for anything else (:588) — done in the file, for when nothing
 # answered: there is then no in-memory copy to take the edit back, and an entry
-# naming a plugin that is gone is a 0-width slot next session (Bar.qml:2741, :2747).
+# naming a plugin that is gone is a 0-width slot next session (Bar.qml:3062, :2747).
 # Direct, because the swap is the running shell's own and has no command without
 # one: omarchy-shell-config's commit (:56-65) cannot stand in, its bare `mv`
 # reporting success when sourced inside a conditional and `jq -S` re-sorting the
-# user's whole file. The shell's own FileView picks the rename up (shell.qml:147-156).
+# user's whole file. The shell's own FileView picks the rename up (shell.qml:164-173).
 # A failing left operand of an && list is exempt from set -e, hence the `if`:
 # `jq … > tmp && mv` would report success whichever way jq went and leave the
 # stale tmp behind. $1 the id the slot goes back to, empty to take the entry off.

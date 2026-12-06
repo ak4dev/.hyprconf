@@ -1,5 +1,5 @@
 -- hyprconf look'n'feel overlay for Omarchy: ~/.config/hypr/looknfeel.lua,
--- require'd after Omarchy's defaults (config/hypr/hyprland.lua:22), so this
+-- require'd after Omarchy's defaults (config/hypr/hyprland.lua:25), so this
 -- states only where hyprconf differs. Left to Omarchy on purpose: the border
 -- colours (the active theme owns them) and xwayland.force_zero_scaling
 -- (default/hypr/envs.lua).
@@ -60,9 +60,3 @@ hl.config({
     smart_split = true,
   },
 })
-
--- Omarchy floats every "steam" window (default/hypr/apps/steam.lua); this
--- file loads after it and a later rule wins, so Steam tiles like everything
--- else. The Friends List stays floating — Omarchy sizes it as a 460x800 panel.
-o.window("steam", { tile = true })
-o.window({ class = "steam", title = "Friends List" }, { float = true })

@@ -1,8 +1,8 @@
-"""modules/portals: input capture off through xdg-desktop-portal's per-user config — hyprland's
-packaged file plus one line, rebuilt when that file changes, never over a config of the user's
-own — and Omarchy's allow_token_by_default = true turned false; the portals restarted once per
+"""modules/portals: input capture off through xdg-desktop-portal's per-user config — Omarchy's
+own plus one line, rebuilt when Omarchy's changes, taking over a copy of Omarchy's but never a
+config of the user's own — and Omarchy's allow_token_by_default = true turned false; the portals restarted once per
 run that changed something, a second run writing and calling nothing, and an undo that puts
-Omarchy's seed value back."""
+Omarchy's seeds back."""
 
 from __future__ import annotations
 
@@ -13,7 +13,13 @@ import pytest
 from conftest import Box
 
 INSTALL = Path(__file__).parent / "install"
-PACKAGED = "[preferred]\ndefault=hyprland;gtk\n"
+# Omarchy's seed, config/xdg-desktop-portal/hyprland-portals.conf (4.6.0-1).
+PORTALS = (
+    "[preferred]\n"
+    "default=hyprland;gtk\n"
+    "org.freedesktop.impl.portal.FileChooser=folio;gtk\n"
+    "org.freedesktop.impl.portal.Secret=gnome-keyring\n"
+)
 OFF = "org.freedesktop.impl.portal.InputCapture=none"
 # Omarchy's seed, config/hypr/xdph.conf (4.0.4-1).
 SEED = (
@@ -35,13 +41,11 @@ def conf(box: Box) -> Path:
     return box.home / ".config/xdg-desktop-portal/hyprland-portals.conf"
 
 
-def setup(box: Box, xdph: str | None = SEED, packaged: str | None = PACKAGED) -> Path:
-    """Omarchy's seed in its tree and, as `xdph`, in ~/.config/hypr; the packaged portal config."""
+def setup(box: Box, xdph: str | None = SEED, portals: str | None = PORTALS) -> Path:
+    """Omarchy's seeds in its tree and, as `xdph`, in ~/.config/hypr."""
     box.omarchy_write("config/hypr/xdph.conf", SEED)
-    if packaged is not None:
-        path = Path(box.env["_HYPRCONF_PORTALS"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(packaged)
+    if portals is not None:
+        box.omarchy_write("config/xdg-desktop-portal/hyprland-portals.conf", portals)
     path = box.home / ".config/hypr/xdph.conf"
     if xdph is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -55,7 +59,7 @@ def test_install_closes_both_and_restarts_the_portals_once(box: Box) -> None:
     assert result.returncode == 0, result.stderr
     header, *body = conf(box).read_text().splitlines()
     assert header.startswith("# hyprconf/portals: ") and "install undo" in header
-    assert body == [*PACKAGED.splitlines(), OFF]
+    assert body == [*PORTALS.splitlines(), OFF]
     assert xdph.read_text() == SEED.replace("= true", "= false")
     assert box.calls_of("systemctl") == [RESTART]
 
@@ -82,7 +86,7 @@ def test_a_second_run_writes_and_calls_nothing(box: Box) -> None:
 def test_every_spelling_of_true_turns_false_and_nothing_else_moves(
     box: Box, line: str, expected: str
 ) -> None:
-    xdph = setup(box, xdph=f"# mine\n{line}\nscreencopy:max_fps = 60\n", packaged=None)
+    xdph = setup(box, xdph=f"# mine\n{line}\nscreencopy:max_fps = 60\n", portals=None)
     assert box.run(INSTALL).returncode == 0
     assert xdph.read_text() == f"# mine\n{expected}\nscreencopy:max_fps = 60\n"
     assert box.calls_of("systemctl") == [RESTART]
@@ -94,17 +98,19 @@ def test_every_spelling_of_true_turns_false_and_nothing_else_moves(
     ids=["no-file", "already-false", "no-key"],
 )
 def test_an_xdph_conf_with_no_true_is_left_alone(box: Box, text: str | None) -> None:
-    xdph = setup(box, xdph=text, packaged=None)
+    xdph = setup(box, xdph=text, portals=None)
     result = box.run(INSTALL)
     assert result.returncode == 0, result.stderr
     assert (xdph.read_text() if xdph.exists() else None) == text
     assert box.calls == [] and box.files() == ({xdph} if text is not None else set())
 
 
-def test_a_changed_packaged_config_rebuilds_ours(box: Box) -> None:
+def test_a_changed_omarchy_config_rebuilds_ours(box: Box) -> None:
     setup(box)
     box.run(INSTALL)
-    Path(box.env["_HYPRCONF_PORTALS"]).write_text("[preferred]\ndefault=hyprland;gtk;kde\n")
+    box.omarchy_write(
+        "config/xdg-desktop-portal/hyprland-portals.conf", "[preferred]\ndefault=hyprland;gtk;kde\n"
+    )
     box.reset()
     assert box.run(INSTALL).returncode == 0
     assert conf(box).read_text().splitlines()[1:] == [
@@ -113,6 +119,24 @@ def test_a_changed_packaged_config_rebuilds_ours(box: Box) -> None:
         OFF,
     ]
     assert box.calls_of("systemctl") == [RESTART]
+
+
+@pytest.mark.parametrize(
+    "theirs",
+    [
+        PORTALS,
+        # 4.5's seed, as migration 1794775358 left it: the chooser right under [preferred]
+        "[preferred]\norg.freedesktop.impl.portal.FileChooser=folio;gtk\n"
+        "default=hyprland;gtk\norg.freedesktop.impl.portal.Secret=gnome-keyring\n",
+    ],
+    ids=["seeded", "migrated"],
+)
+def test_omarchys_own_copy_is_taken_over(box: Box, theirs: str) -> None:
+    setup(box)
+    conf(box).parent.mkdir(parents=True)
+    conf(box).write_text(theirs)
+    assert box.run(INSTALL).returncode == 0
+    assert conf(box).read_text().splitlines()[1:] == [*PORTALS.splitlines(), OFF]
 
 
 @pytest.mark.parametrize("name", ["hyprland-portals.conf", "portals.conf"])
@@ -135,7 +159,7 @@ def test_undo_puts_omarchys_seed_value_back_and_restarts_once(box: Box) -> None:
     box.reset()
     result = box.undo("portals")
     assert result.returncode == 0, result.stderr
-    assert not conf(box).parent.exists() and xdph.read_text() == SEED
+    assert conf(box).read_text() == PORTALS and xdph.read_text() == SEED
     assert box.calls_of("systemctl") == [RESTART]
 
 

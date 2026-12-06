@@ -82,9 +82,16 @@ def test_nothing_shipped_switches_the_active_theme() -> None:
 def test_every_omarchy_command_the_tree_runs_is_one_omarchy_ships() -> None:
     """The box's fakes are derived from these same names, so a command Omarchy renamed
     keeps a passing stub for ever: only a box that has Omarchy can catch it. Comments
-    are dropped — they cite `omarchy-base` and `omarchy-settings`, which are not commands."""
-    gone = [n for n in omarchy_names(code) if shutil.which(n, path=str(OMARCHY / "bin")) is None]
-    assert not gone, f"no longer in {OMARCHY / 'bin'}: {gone}"
+    are dropped — they cite `omarchy-base` and `omarchy-settings`, which are not commands.
+    The initramfs hooks hyprconf-yubikey's drop-in maps are names too, shipped by
+    omarchy-settings beside mkinitcpio's own (/etc/initcpio/install/omarchy-splash)."""
+    hooks = Path("/etc/initcpio/install")
+    gone = [
+        n
+        for n in omarchy_names(code)
+        if shutil.which(n, path=str(OMARCHY / "bin")) is None and not (hooks / n).is_file()
+    ]
+    assert not gone, f"no longer in {OMARCHY / 'bin'} or {hooks}: {gone}"
 
 
 def test_every_packages_file_holds_plain_package_names() -> None:

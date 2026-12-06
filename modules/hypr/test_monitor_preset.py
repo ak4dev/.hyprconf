@@ -1,7 +1,7 @@
 """bin/hyprconf-monitor-preset: the chosen preset is copied into Omarchy's
 Hyprland toggles directory (default/hypr/toggles.lua:4,11 require_all()s it
 after monitors.lua) and the layout reloaded, which is where Omarchy re-homes
-the workspaces itself (default/hypr/monitor-workspaces.lua:687-689)."""
+the workspaces itself (default/hypr/monitor-workspaces.lua:695-697)."""
 
 from __future__ import annotations
 

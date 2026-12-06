@@ -16,7 +16,7 @@ by either run — install or undo — and any real file it displaced (`config.js
 put back.
 
 ## Requires
-`fastfetch`, which is Omarchy base (`install/omarchy-base.packages:34`) — so no packages,
+`fastfetch`, which is Omarchy base (`install/omarchy-base.packages:36`) — so no packages,
 no `sudo`, no terminal, no running session.
 
 ## Install alone
@@ -37,4 +37,4 @@ a run that changes nothing writes nothing. Format variables are named
 `bash ~/.hyprconf/modules/fastfetch/install undo` — removes the copy (the 7.x link above
 goes either way). Omarchy's `/etc/fastfetch/config.jsonc` is what is left.
 
-## Verified against Omarchy 4.5.0-3 — paths above read from the installed tree; fastfetch 2.70.0
+## Verified against Omarchy 4.6.0-1 — paths above read from the installed tree; fastfetch 2.72.0

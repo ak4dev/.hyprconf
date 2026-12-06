@@ -32,11 +32,11 @@ review-the-code prompt, so read the repository first.
 Omarchy's default bar carries no `omarchy.active-window` entry
 (`config/omarchy/shell.json` › `.bar.layout`), so it lands in the section its
 manifest names — `left`, after `omarchy.workspaces`, the anchor `barTarget` uses
-there (`PluginRegistry.qml:287-293`), clone-resolved to a `hyprconf.workspaces`
+there (`PluginRegistry.qml:291-297`), clone-resolved to a `hyprconf.workspaces`
 copy while that one holds the slot. On a bar that does carry the stock widget,
-the copy replaces that entry in place (`PluginRegistry.qml:561-566`). `omarchy plugin
+the copy replaces that entry in place (`PluginRegistry.qml:565-570`). `omarchy plugin
 disable hyprconf.active-window` puts the stock widget back and sticks
-(`restoreCloneSource`, `PluginRegistry.qml:587`). `omarchy plugin remove
+(`restoreCloneSource`, `PluginRegistry.qml:591`). `omarchy plugin remove
 hyprconf.active-window` restores the stock widget too, and unlinks a symlinked
 folder rather than deleting what it points at (`omarchy-plugin-remove:99-101`).
 
@@ -53,12 +53,12 @@ text on one line (280 by default), laid out here on two lines:
 omarchy bar set hyprconf.active-window maxWidth 400
 ```
 
-## Host contract (Omarchy 4.5.0-3)
+## Host contract (Omarchy 4.6.0-1)
 
 An installed third-party widget never gets the host Bar: its `bar` is a
-`Ui/PluginBarApi.qml` facade (`shell/plugins/bar/Bar.qml:2830-2837`) and
+`Ui/PluginBarApi.qml` facade (`shell/plugins/bar/Bar.qml:3157-3165`) and
 `bar.shell` a `services/PluginShellApi.qml` scoped to this plugin's own id
-(`Bar.qml:349-363` → `shell/shell.qml:709-711`). Those two files are the whole
+(`Bar.qml:393-407` → `shell/shell.qml:729-731`). Those two files are the whole
 contract — a member that exists only on the Bar reads back `undefined`, with
 nothing logged anywhere. This widget uses `bar.barForeground`,
 `bar.fontFamily`, `bar.showTooltip(target, text)` and

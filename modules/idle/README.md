@@ -5,7 +5,7 @@
 Omarchy's screensaver starts after 150 s (`config/omarchy/shell.json`, `idle.screensaver`);
 this module sets it to **900 s**, once, behind `~/.local/state/hyprconf/idle-applied` —
 shell.json is your file, so a later change stays yours. `idle.lock` (300 s) is untouched, so
-the lock fires first and stops the screensaver timer (`shell/plugins/services/idle/Service.qml:27-29,76-79,100-114`;
+the lock fires first and stops the screensaver timer (`shell/plugins/services/idle/Service.qml:26-28,91-79,100-114`;
 `:73` refuses a launch while locked): the effect is **no screensaver ahead of the 5-minute
 lock**, not one at 15 minutes.
 
@@ -33,13 +33,13 @@ git clone --depth 1 --filter=blob:none --sparse -b stable https://github.com/ak4
 ## Settings
 
 Edit `.idle.screensaver` (seconds) in `~/.config/omarchy/shell.json` — the shell watches the
-file and reloads (`shell/shell.qml:147-156`); past the marker nothing re-asserts it. A
+file and reloads (`shell/shell.qml:164-173`); past the marker nothing re-asserts it. A
 screensaver only ever shows while `.idle.screensaver` is below `.idle.lock`, and 0 turns it off (`Service.qml:24`).
 
 ## Undo
 
 `bash ~/.hyprconf/modules/idle/install undo` drops the key through the same helper and removes the
-marker; the shell's own stock 150 s then applies (`shell/plugins/services/idle/Service.qml:18,22`).
+marker; the shell's own stock 150 s then applies (`shell/plugins/services/idle/Service.qml:17,21`).
 The file stays — one the first run created is Omarchy's shipped defaults, key-sorted, minus this key.
 
-## Verified against Omarchy 4.5.0-3
+## Verified against Omarchy 4.6.0-1

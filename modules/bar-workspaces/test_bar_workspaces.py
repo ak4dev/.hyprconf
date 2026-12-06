@@ -23,7 +23,7 @@ def code(path: Path) -> str:
 
 
 def test_manifest_declares_the_slot_and_entry_point_the_shell_reads() -> None:
-    """No `barWidget.defaultSection` — the clonedFrom swap inherits the stock widget's slot — and none of the keys shell.qml:1464-1470 already defaults."""
+    """No `barWidget.defaultSection` — the clonedFrom swap inherits the stock widget's slot — and none of the keys shell.qml:1559-1565 already defaults."""
     manifest = json.loads((PLUGIN / "manifest.json").read_text())
     assert manifest["id"] == ID and manifest["kinds"] == ["bar-widget"]
     assert manifest["entryPoints"] == {"barWidget": "Workspaces.qml"}

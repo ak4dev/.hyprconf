@@ -1,5 +1,5 @@
 -- hyprconf input overlay for Omarchy: ~/.config/hypr/input.lua, require'd
--- after Omarchy's defaults (config/hypr/hyprland.lua:20), so only the deltas
+-- after Omarchy's defaults (config/hypr/hyprland.lua:23), so only the deltas
 -- are stated. The keyboard layout logic (kb_* from /etc/vconsole.conf, compose
 -- on Shift+CapsLock, a Latin fallback layout) is Omarchy's on purpose — but for
 -- CapsLock on a laptop's built-in keyboard, below.
@@ -15,10 +15,16 @@ hl.config({
   },
 })
 
--- Touchpad gestures. Since the 0.51 gesture rework the swipe itself must be
--- declared with hl.gesture(): Omarchy declares none (config/hypr/input.lua:54
--- carries this very line commented out), and without it the gestures.* keys
--- below apply to nothing.
+-- A 3-finger swipe that drags the workspaces under the fingers; the gestures.*
+-- keys below tune it. Omarchy's own 3-finger left/right switch only once the
+-- swipe ends (default/hypr/gestures.lua:11-12) and, declared first, would take
+-- the swipe ("Previous LEFT shadows new LEFT"), so those two are unset first — only
+-- when Omarchy loaded them (default/hypr/omarchy.lua:22-23): unsetting one that
+-- is not there is an error too. Its up/down and 4-finger gestures stay.
+if _G.omarchy_default_gestures ~= false then
+  hl.gesture({ fingers = 3, direction = "left", action = "unset" })
+  hl.gesture({ fingers = 3, direction = "right", action = "unset" })
+end
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
 hl.config({
@@ -34,5 +40,5 @@ hl.config({
 -- which is every such laptop's, and no external keyboard's. A device's kb_*
 -- fall back to input's (Hyprland's getDeviceString), so the layout stays
 -- Omarchy's; kb_options does not merge, so Omarchy's Shift+CapsLock compose
--- (default/hypr/input.lua:16-18) stays on external keyboards only.
+-- (default/hypr/input.lua:24-26) stays on external keyboards only.
 hl.device({ name = "at-translated-set-2-keyboard", kb_options = "caps:return" })

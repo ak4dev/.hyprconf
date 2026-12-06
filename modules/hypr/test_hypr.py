@@ -21,22 +21,22 @@ TOOL_RE = re.compile(r'"(hyprconf-[\w-]+)(?:\s[^"]*)?"')
 # A rebind()'s dispatcher when it is a command line: the third argument, after
 # the key and the description — first word only. `{ omarchy = "x" }` is the
 # other shape a bind launches with, and becomes omarchy-launch-x
-# (default/hypr/helpers.lua:90,95-96).
+# (default/hypr/helpers.lua:106,111-112).
 DISPATCH_RE = re.compile(r'rebind\(.*?,\s*"[^"]*",\s*"([^"\s]+)')
 LAUNCH_RE = re.compile(r'\{ omarchy = "([a-z-]+)" \}')
 # The third shape: `{ menu = "x" }` / `{ panel = "x" }`, a shortcut the shell registers
-# (helpers.lua:81-88,97-100) from the list at default/omarchy/shortcuts.
+# (helpers.lua:97-104,113-116) from the list at default/omarchy/shortcuts.
 SHORTCUT_RE = re.compile(r'\{ (menu|panel) = "([^"]+)" \}')
 # omarchy-refresh-config, faithful to bin/omarchy-refresh-config:29,41-43: the
 # shipped template over whatever is there, and no .bak when nothing is — the
 # branch undo relies on.
 REFRESH = 'mkdir -p "$HOME/.config/${1%/*}"\ncp "$OMARCHY_PATH/config/$1" "$HOME/.config/$1"\n'
-# Keys Omarchy already binds to exactly what hyprconf wanted (close, pseudo, focus,
-# the digit workspaces, workspace scroll, drag move/resize — default/hypr/bindings/
-# tiling.lua): a restatement is drift the moment Omarchy retunes one, as the digits'
-# move to per-monitor slots did (4.5.0-3).
+# Keys Omarchy already binds to exactly what hyprconf wanted (close, focus, the digit
+# workspaces, workspace scroll, drag move/resize — default/hypr/bindings/tiling.lua):
+# a restatement is drift the moment Omarchy retunes one, as the digits' move to
+# per-monitor slots did (4.5.0-3).
 OMARCHY_BINDS = [
-    *'" + Q"|" + P"|" + left"|" + right"|" + up"|" + down"'.split("|"),
+    *'" + Q"|" + left"|" + right"|" + up"|" + down"'.split("|"),
     *"mouse_down|mouse_up|mouse:272|mouse:273".split("|"),
     *(f'" + {d}"' for d in "1234567890"),
     *(f'" + SHIFT + {d}"' for d in "123567890"),  # SUPER+SHIFT+4 is the screenshot
@@ -116,7 +116,7 @@ def test_every_other_command_bound_is_on_path() -> None:
         if not c.startswith("hyprconf-") and not shutil.which(c)
     ]
     assert not missing, f"bound commands that resolve nowhere: {missing}"
-    # A shortcut the shell does not register falls back to a command (helpers.lua:87):
+    # A shortcut the shell does not register falls back to a command (helpers.lua:103):
     # still bound, but the idiom is only worth its name while the list carries it.
     registered = (OMARCHY / "default/omarchy/shortcuts").read_text().splitlines()
     shortcuts = [" ".join(pair) for pair in SHORTCUT_RE.findall(code)]
@@ -137,13 +137,20 @@ def test_looknfeel_and_input_state_only_deltas() -> None:
     assert 'hl.device({ name = "at-translated-set-2-keyboard", kb_options' in inputs
 
 
-def test_steam_is_tiled_and_only_the_friends_list_floats() -> None:
-    """Window rules apply in order: the class-wide tile, then the popup."""
-    code = _code(MODULE / "looknfeel.lua")
-    tile = re.search(r'o\.window\("steam".*\btile = true', code)
-    friends = re.search(r'o\.window\(.*"Friends List".*\bfloat = true', code)
-    assert tile and friends and tile.start() < friends.start(), code
-    assert not re.search(r'o\.window\("steam".*\bfloat = true', code)
+def test_steam_is_left_to_omarchys_own_rules() -> None:
+    """Since 4.6.0-1 Omarchy tiles the main Steam window and floats the rest
+    (default/hypr/apps/steam.lua:1-6); a rule here would outrank that, loading after it."""
+    assert "steam" not in _code(MODULE / "looknfeel.lua").lower()
+
+
+def test_the_swipe_makes_room_for_omarchys_gestures_only_when_they_are_loaded() -> None:
+    """Omarchy's left/right, declared first, would take the swipe (default/hypr/gestures.lua:3-5),
+    and unsetting one that is not there (omarchy_default_gestures = false) is an error."""
+    code = _code(MODULE / "input.lua")
+    guard = re.search(r"if _G\.omarchy_default_gestures ~= false then\n(.*?)\nend\n", code, re.S)
+    assert guard, "the unset is not behind Omarchy's own flag"
+    assert re.findall(r'direction = "(\w+)", action = "unset"', guard.group(1)) == ["left", "right"]
+    assert code.index("end\n", guard.start()) < code.index('direction = "horizontal"')
 
 
 @pytest.mark.parametrize("scope,forbidden", [("binds", OMARCHY_BINDS), ("code", OSD_KEYS)])
@@ -173,7 +180,7 @@ def test_every_binding_carries_a_description() -> None:
 def test_app_keys_use_omarchys_launcher_idiom() -> None:
     """`{ omarchy = "terminal" }` is how Omarchy names omarchy-launch-terminal (default/hypr/helpers.lua `command_from`); a binary would pin what `omarchy default <kind>` moves."""
     joined = "\n".join(_binds(MODULE / "bindings.lua"))
-    for launcher in ("terminal", "browser", "editor", "nautilus"):
+    for launcher in ("terminal", "browser", "editor", "files"):
         assert f'{{ omarchy = "{launcher}" }}' in joined, launcher
     rest = re.sub(r'\{ omarchy = "[a-z-]+" \}', "", joined)
     assert "omarchy-launch-" not in rest
@@ -182,7 +189,7 @@ def test_app_keys_use_omarchys_launcher_idiom() -> None:
 
 
 def test_rebind_itself_clears_omarchys_keycode_form() -> None:
-    """Omarchy binds the digits and -/= by KEYCODE (default/hypr/bindings/tiling.lua:23-28,65-68), which an unbind of the keysym does not match — both would fire."""
+    """Omarchy binds the digits and -/= by KEYCODE (default/hypr/bindings/tiling.lua:25-30,67-70), which an unbind of the keysym does not match — both would fire."""
     text = (MODULE / "bindings.lua").read_text()
     helper = re.search(r"local function rebind\(.*?\nend\n", text, re.S)
     assert helper, "rebind() not found in bindings.lua"
@@ -213,7 +220,7 @@ def test_desk_presets_are_description_keyed_serial_free_and_end_in_the_catch_all
 
 
 def test_the_laptop_preset_states_only_what_stock_does_not() -> None:
-    """Omarchy's monitors.lua ends in the `output = ""` catch-all (config/hypr/monitors.lua:8) and loads first."""
+    """Omarchy's monitors.lua ends in the `output = ""` catch-all (default/hypr/monitors.lua:5) and loads first."""
     code = _code(MODULE / "laptopMonitors.lua")
     outputs = re.findall(r'output = "([^"]*)"', code)
     assert outputs, "laptopMonitors.lua declares no hl.monitor outputs"
@@ -256,6 +263,35 @@ def test_a_second_run_writes_nothing_and_calls_nothing(box) -> None:
     assert res.returncode == 0, res.stderr
     assert box.snapshot() == before
     assert box.commands == [], box.calls
+
+
+MIGRATED = (
+    "-- Load Omarchy defaults.\n"
+    "-- Your own gestures replace Omarchy's defaults.\n"
+    "omarchy_default_gestures = false\n"
+    "\n"
+    'require("default.hypr.omarchy")\n'
+)
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        # migration 1793179949's three lines, for input.lua's swipe: they go
+        (MIGRATED, '-- Load Omarchy defaults.\nrequire("default.hypr.omarchy")\n'),
+        # the flag set any other way is the user's
+        ("omarchy_default_gestures = false\n", "omarchy_default_gestures = false\n"),
+    ],
+    ids=["migrated", "users-own"],
+)
+def test_only_the_migrations_gesture_flag_is_taken_back(box, before: str, after: str) -> None:
+    hyprland = box.home / ".config/hypr/hyprland.lua"
+    hyprland.parent.mkdir(parents=True)
+    hyprland.write_text(before)
+    assert box.run(INSTALL).returncode == 0
+    assert hyprland.read_text() == after
+    box.reset()
+    assert box.run(INSTALL).returncode == 0 and box.commands == []
 
 
 @pytest.mark.parametrize(

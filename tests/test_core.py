@@ -15,6 +15,7 @@ import pytest
 
 from conftest import (
     BAR_SET,
+    BOOT_CMDLINE_FAKE,
     GIT_FAKE,
     HOOK_INSTALL,
     MODULE_NAMES,
@@ -45,12 +46,13 @@ SETTLED_RERUN_COMMANDS = {
     "omarchy-shell",
     "git",
     "omarchy-version",
+    "omarchy-boot-cmdline",  # boot-text's `get`: a read
 }
 # What no run without a terminal or with --no-packages may call.
 SUDO_WORK = {
     "sudo",
     "udevadm",
-    "limine-mkinitcpio",
+    "omarchy-boot-rebuild",
     "omarchy-pkg-add",
     "omarchy-install-browser",
     "omarchy-install-editor-vscode",
@@ -104,6 +106,8 @@ def live(box: Box) -> Box:
     box.stub("omarchy-default-browser", default_app(box.tmp / "browser", "chromium"))
     box.stub("omarchy-default-editor", default_app(box.tmp / "editor", "nvim"))
     box.stub("git", GIT_FAKE)
+    box.stub("omarchy-boot-backend", "echo limine\n")
+    box.stub("omarchy-boot-cmdline", BOOT_CMDLINE_FAKE)
     shell_json = box.home / ".config/omarchy/shell.json"
     shell_json.parent.mkdir(parents=True)
     center = [{"id": "omarchy.clock", "format": "dddd HH:mm"}]

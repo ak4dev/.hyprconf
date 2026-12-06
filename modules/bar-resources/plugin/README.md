@@ -85,12 +85,12 @@ plugin load failed for <id>`) while the widget draws its null-service
 defaults — nothing on disk is wrong; `omarchy restart shell` clears it, so
 restart before changing the plugin.
 
-## Host contract (Omarchy 4.5.0-3)
+## Host contract (Omarchy 4.6.0-1)
 
 An installed third-party widget never gets the host Bar: its `bar` is a
 `Ui/PluginBarApi.qml` facade and `bar.shell` a `services/PluginShellApi.qml`,
-both scoped to this plugin's own id (`shell/plugins/bar/Bar.qml:2836-2837`,
-`Bar.qml:349-363` → `shell/shell.qml:709-711`). Those two files are the whole
+both scoped to this plugin's own id (`shell/plugins/bar/Bar.qml:3164-3165`,
+`Bar.qml:393-407` → `shell/shell.qml:729-731`). Those two files are the whole
 contract — a member that exists only on the Bar reads back `undefined`, with
 nothing logged anywhere. This widget uses `bar.barForeground`,
 `bar.fontFamily`, `bar.run(command)`, `bar.showTooltip(target, text)` /

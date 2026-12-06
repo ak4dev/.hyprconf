@@ -42,12 +42,12 @@ that module's README.
 None: the stock widget reads no `omarchy bar set` key, and neither does
 this one. The bar's own font and foreground apply.
 
-## Host contract (Omarchy 4.5.0-3)
+## Host contract (Omarchy 4.6.0-1)
 
 An installed third-party widget never gets the host Bar: its `bar` is a
 `Ui/PluginBarApi.qml` facade and `bar.shell` a `services/PluginShellApi.qml`,
-both scoped to this plugin's own id (`shell/plugins/bar/Bar.qml:2836-2837`,
-`Bar.qml:349-363` → `shell/shell.qml:709-711`). Those two files are the whole
+both scoped to this plugin's own id (`shell/plugins/bar/Bar.qml:3164-3165`,
+`Bar.qml:393-407` → `shell/shell.qml:729-731`). Those two files are the whole
 contract — a member that exists only on the Bar reads back `undefined`, with
 nothing logged anywhere. This widget uses `bar.barForeground`,
 `bar.fontFamily` and `bar.run(command)`, plus the `bar`, `moduleName` and

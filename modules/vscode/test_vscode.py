@@ -9,11 +9,11 @@ MARKER = ".local/state/hyprconf/editor-applied"
 LEGACY = ".local/state/hyprconf/defaults-applied"
 STATE = ".local/state/omarchy/defaults/editor"
 
-# bin/omarchy-default-editor: no argument reads the state file under $HOME, else the fallback (:15-25, nvim; EDITOR_STOCK here);
+# bin/omarchy-default-editor: no argument reads the state file under $HOME, else the fallback (:15-25, plain; EDITOR_STOCK here);
 # an argument writes it (:59-60), then returns the notification's status (:62).
 EDITOR = """\
 state=$HOME/.local/state/omarchy/defaults/editor
-(($#)) || { { [ -r "$state" ] && cat "$state"; } || echo "${EDITOR_STOCK:-nvim}"; exit 0; }
+(($#)) || { { [ -r "$state" ] && cat "$state"; } || echo "${EDITOR_STOCK:-plain}"; exit 0; }
 [[ -n ${EDITOR_DEAF:-} ]] || { mkdir -p "${state%/*}"; printf '%s\\n' "$1" > "$state"; }
 exit ${EDITOR_SET_STATUS:-0}
 """
@@ -31,7 +31,7 @@ def machine(box, *, present: bool, delivers: bool = True) -> None:
 
 def seeded(box) -> tuple[bool, str, bool]:
     """(the marker is written, the default editor, the setter was called)."""
-    editor = (box.home / STATE).read_text().strip() if (box.home / STATE).exists() else "nvim"
+    editor = (box.home / STATE).read_text().strip() if (box.home / STATE).exists() else "plain"
     called = any(c[1:] for c in box.calls_of("omarchy-default-editor"))
     return (box.home / MARKER).exists(), editor, called
 
@@ -43,7 +43,7 @@ def test_install_reads_the_installer_result_back(box, delivers: bool) -> None:
     assert (proc := box.run(MODULE, tty=True)).returncode == 0, proc.stderr
     assert "omarchy-install-editor-vscode" in box.commands
     assert box.commands.count("omarchy-pkg-present") >= 2
-    assert seeded(box) == ((True, "code", True) if delivers else (False, "nvim", False))
+    assert seeded(box) == ((True, "code", True) if delivers else (False, "plain", False))
     assert ("omarchy install editor vscode" in proc.stdout) is not delivers
 
 
@@ -73,7 +73,7 @@ def test_the_marker_waits_for_the_value_to_land(box) -> None:
     machine(box, present=True)
     proc = box.run(MODULE, tty=True, env={"EDITOR_DEAF": "1"})
     assert proc.returncode == 0 and "omarchy default editor code" in proc.stdout, proc.stderr
-    assert seeded(box) == (False, "nvim", True)
+    assert seeded(box) == (False, "plain", True)
     assert box.run(MODULE, tty=True).returncode == 0
     assert seeded(box) == (True, "code", True)
 
@@ -89,13 +89,13 @@ def test_a_second_run_writes_nothing_and_calls_nothing_that_mutates(box) -> None
 
 
 def test_undo_restores_the_stock_editor_and_keeps_a_later_pick(box) -> None:
-    """Stock is Omarchy's own fallback, nvim (bin/omarchy-default-editor:23)."""
+    """Stock is Omarchy's own fallback, plain (bin/omarchy-default-editor:23)."""
     machine(box, present=True)
     box.run(MODULE, tty=True)
     (box.home / LEGACY).touch()
     box.reset()
     assert box.undo("vscode", env={"EDITOR_SET_STATUS": "1"}).returncode == 0
-    assert seeded(box) == (False, "nvim", True) and (box.home / LEGACY).exists()
+    assert seeded(box) == (False, "plain", True) and (box.home / LEGACY).exists()
     (box.home / STATE).write_text("helix\n")  # a pick made after the install
     box.reset()
     assert box.undo("vscode").returncode == 0 and seeded(box) == (False, "helix", False)
@@ -111,7 +111,7 @@ def test_undo_restores_the_fallback_omarchy_reports_at_undo_time(box) -> None:
 
 def test_undo_never_asks_for_an_editor_that_is_not_installed(box) -> None:
     """For an absent editor the setter opens a floating terminal to install it
-    (bin/omarchy-default-editor:42-57): an undo restores, it installs nothing."""
+    (bin/omarchy-default-editor:43-59): an undo restores, it installs nothing."""
     machine(box, present=True)
     box.run(MODULE, tty=True)
     box.stub("omarchy-cmd-present", "exit 1\n")
@@ -130,4 +130,4 @@ def test_undo_flips_code_back_only_where_hyprconf_seeded_it(box, v7: bool) -> No
         (legacy := box.home / LEGACY).parent.mkdir(parents=True)
         legacy.touch()
     assert box.undo("vscode").returncode == 0
-    assert seeded(box) == ((False, "nvim", True) if v7 else (False, "code", False))
+    assert seeded(box) == ((False, "plain", True) if v7 else (False, "code", False))

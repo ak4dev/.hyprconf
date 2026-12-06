@@ -18,7 +18,7 @@ HOME_PATH_RE = re.compile(
     r"(?<![A-Za-z0-9._/-])/home/(?!\$|user\b|username\b|<|USER\b)[A-Za-z0-9._-]+/"
 )
 # Shared, machine-provided or placeholder accounts, and the two project names: "omarchy" is
-# the hostname Omarchy's installer defaults to (install/provisioning/setup-form.sh:94).
+# the hostname Omarchy's installer defaults to (install/provisioning/setup-form.sh:157).
 GENERIC_ACCOUNTS = frozenset(
     "root home user users username test tester testuser someone nobody admin arch archlinux "
     "build builder ubuntu docker vagrant omarchy hyprconf".split()

@@ -11,10 +11,12 @@
 # one is COPIED (never linked) to ~/.local/state/omarchy/toggles/hypr/
 # hyprconf-monitor-preset.lua: the directory default/hypr/toggles.lua:4,11
 # require_all()s with reload = true, and config/hypr/hyprland.lua requires that
-# (:26) AFTER hypr.monitors (:19), so a later hl.monitor for the same output
-# wins. Omarchy's own omarchy-hyprland-monitor-internal:44,46 writes the same
-# directory the same way. ~/.config/hypr/monitors.lua is never touched, so
-# Omarchy's tooling keeps working on its own file.
+# (:29) AFTER hypr.monitors (:22), so a later hl.monitor for the same output
+# wins — but for a monitor set in Omarchy's monitor panel, whose saved choice
+# loads last of all (toggles.lua:24-27). Omarchy's own
+# omarchy-hyprland-monitor-internal:7,44 writes the same directory the same
+# way. ~/.config/hypr/monitors.lua is never touched, so Omarchy's tooling keeps
+# working on its own file.
 set -euo pipefail
 
 CONFIG_DIR="$HOME/.config/hypr"
@@ -90,7 +92,7 @@ mv -f -- "$TOGGLE.tmp" "$TOGGLE"
 
 # The reload is all the workspaces need: Omarchy reconciles on it and on every
 # monitor that comes or goes, keeping each monitor on its own block of ten
-# (default/hypr/monitor-workspaces.lua:687-703), so nothing is moved by hand.
+# (default/hypr/monitor-workspaces.lua:695-711), so nothing is moved by hand.
 hyprctl reload
 
 # An output flipping disabled→enabled through a reload can hit a failed-CRTC

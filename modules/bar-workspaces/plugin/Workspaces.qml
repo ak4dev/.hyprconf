@@ -2,11 +2,11 @@
 // omarchy.workspaces bar widget. moduleName stays the built-in id, and
 // manifest.json's clonedFrom is what maps this widget onto the stock one's
 // bar slot — the shell swaps it in on enable and puts the stock widget back
-// on disable (shell/services/PluginRegistry.qml:561-566, :587 ->
+// on disable (shell/services/PluginRegistry.qml:565-570, :587 ->
 // restoreCloneSource:460-484).
 //
 // Taken from stock (shell/plugins/bar/widgets/Workspaces.qml, Omarchy
-// 4.5.0-3; NOTICE): which monitor this bar is on, that monitor's block of
+// 4.6.0-1; NOTICE): which monitor this bar is on, that monitor's block of
 // ten workspace ids, the click, and the refresh Quickshell needs — everything
 // down to the Connections block, as upstream has it but for workspaceIds().
 // Three things differ:
@@ -61,7 +61,7 @@ BarWidget {
   }
 
   FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitor-workspaces"
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy/monitors/workspaces"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -115,7 +115,7 @@ BarWidget {
   }
 
   function dispatch(expression) {
-    if (root.bar) root.bar.run("hyprctl dispatch " + Util.shellQuote(expression))
+    Hyprland.dispatch(expression)
   }
 
   function focusWorkspace(id) {

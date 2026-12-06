@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # hyprconf/bar-clock — Omarchy's own clock showing seconds: `hh:mm:ss AP`, put back on any run that finds a format printing none.
-# Seam: omarchy-bar set (bin/omarchy-bar:426-456), the running shell's own write. No widget of ours: the stock clock ticks every second for a format that prints them (shell/plugins/panels/clock/BarWidget.qml:34,126).
+# Seam: omarchy-bar set (bin/omarchy-bar:426-456), the running shell's own write. No widget of ours: the stock clock ticks every second for a format that prints them (shell/plugins/panels/clock/BarWidget.qml:32,134).
 # Usage: install | install undo
 set -euo pipefail
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 : "${OMARCHY_PATH:=/usr/share/omarchy}"
 clock=omarchy.clock format='hh:mm:ss AP'
-# The widget's own default, what `undo` puts back (BarWidget.qml:21, config/omarchy/shell.json:27, shell/shell.qml:54; the test pins it).
+# The widget's own default, what `undo` puts back (BarWidget.qml:21, config/omarchy/shell.json:27, shell/shell.qml:56; the test pins it).
 stock_format='dddd HH:mm'
 # The bar a box with no shell.json of its own shows is the shipped one (bin/omarchy-shell-config:20-26).
 config=$HOME/.config/omarchy/shell.json

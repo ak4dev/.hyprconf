@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hyprconf/bar — the bar on the top edge, put back on any run that finds it on another: a 200 ms
 # press-and-hold or a few pixels' drag on any empty stretch of it moves it to whichever edge the
-# pointer is let go nearest (shell/plugins/bar/Bar.qml:2291,2482-2540, :634), and the bar
+# pointer is let go nearest (shell/plugins/bar/Bar.qml:2625,2799-2540, :634), and the bar
 # has no setting to lock it (Bar.qml, plugins/bar/README.md).
 # Seam: omarchy-bar position (bin/omarchy-bar:209-220), its own write and shell reload (bin/omarchy-shell-config:14-18,56-65).
 # Usage: install | install undo

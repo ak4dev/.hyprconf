@@ -36,6 +36,6 @@ git clone --depth 1 --filter=blob:none --sparse -b stable https://github.com/ak4
 `bash modules/terminal-kitty/install undo` — strips the include, removes `hyprconf.conf` and the
 marker, and hands the default back to Omarchy's stock terminal only while kitty is still current
 and that terminal is still installed. Stock is read at undo time, the first entry of
-`$OMARCHY_PATH/default/xdg-terminal-exec/hyprland-xdg-terminals.list` — `foot` in omarchy-settings 4.5.0-3.
+`$OMARCHY_PATH/default/xdg-terminal-exec/hyprland-xdg-terminals.list` — `foot` in omarchy-settings 4.6.0-1.
 
-## Verified against Omarchy 4.5.0-3 — kitty 0.49.2-1, omarchy-settings 4.5.0-3.
+## Verified against Omarchy 4.6.0-1 — kitty 0.51.1-1, omarchy-settings 4.6.0-1.

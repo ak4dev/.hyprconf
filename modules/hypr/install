@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # hyprconf/hypr — Hyprland deltas: hotkeys, look'n'feel, input, the monitor presets and the two tools they run.
-# Seams: ~/.config/hypr/{bindings,input,looknfeel}.lua, require'd after Omarchy's own (config/hypr/hyprland.lua:20-22); presets read from ~/.local/state/omarchy/toggles/hypr (default/hypr/toggles.lua:4,11); OMARCHY_PATH and the ~/.local/bin on the session PATH (default/bash/env-bootstrap:12,16,58-61).
+# Seams: ~/.config/hypr/{bindings,input,looknfeel}.lua, require'd after Omarchy's own (config/hypr/hyprland.lua:23-25); presets read from ~/.local/state/omarchy/toggles/hypr (default/hypr/toggles.lua:4,11); OMARCHY_PATH and the ~/.local/bin on the session PATH (default/bash/env-bootstrap:12,16,58-61).
 # Usage: install | install undo
 set -euo pipefail
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
@@ -78,4 +78,11 @@ done
 for t in "${tools[@]}"; do
     [[ "$(readlink "$bin/$t" 2>/dev/null)" == "$dir/bin/$t" ]] || ln -sfn "$dir/bin/$t" "$bin/$t"
 done
+# Omarchy 4.6's migration 1793179949 turned every default gesture off for a hypr/ that declared
+# one: input.lua's swipe, which now makes room for them itself. Exactly the three lines it wrote go;
+# the flag set any other way is the user's and stays.
+if grep -qxF -- "-- Your own gestures replace Omarchy's defaults." "$hypr/hyprland.lua" 2>/dev/null; then
+    sed -i --follow-symlinks "/^-- Your own gestures replace Omarchy's defaults\.\$/{N;N;/\nomarchy_default_gestures = false\n\$/d}" "$hypr/hyprland.lua"
+    changed=1
+fi
 if ((changed)); then hyprctl reload >/dev/null 2>&1 || true; fi

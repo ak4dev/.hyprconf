@@ -118,7 +118,7 @@ def publishable_problems(folder: Path) -> list[str]:
 
 
 # Omarchy 4.5.0-3's Text rule (shell/plugins/bar/widgets/ActiveWindow.qml:33, shell/Ui/
-# WidgetButton.qml:119; its scan lives in Omarchy's git repository, not the package): a runtime
+# WidgetButton.qml:123; its scan lives in Omarchy's git repository, not the package): a runtime
 # string renders markup under Qt's AutoText. Blunter here: every Text block declares the line.
 TEXT_BLOCK = re.compile(r"(?:^|[:\s])(?:[A-Za-z_]\w*\.)?Text\s*\{")
 COMMENT = re.compile(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|//.*$""")
@@ -142,18 +142,17 @@ def text_format_problems(path: Path) -> list[str]:
     return out
 
 
-# Ui/PluginBarApi.qml and services/PluginShellApi.qml (Omarchy 4.5.0-3): the facades an
+# Ui/PluginBarApi.qml and services/PluginShellApi.qml (Omarchy 4.6.0-1): the facades an
 # INSTALLED third-party widget gets in place of the host Bar and ShellRoot (plugins/bar/
-# Bar.qml:2836-2837, shell.qml:709-711). Their public members are the whole contract;
+# Bar.qml:3164-3165, shell.qml:729-731). Their public members are the whole contract;
 # anything else a widget reads off `bar` is undefined at runtime and says nothing. Where
 # Omarchy is installed the real files are read and the pins checked against them.
 PLUGIN_BAR_API = (
     "activePopout",
     "background",
     "barForeground",
+    "barHidden",
     "barSize",
-    "centerHoverRevealSuppressed",
-    "centerSectionRevealHeld",
     "clickTargets",
     "fontFamily",
     "foreground",
@@ -171,7 +170,7 @@ PLUGIN_BAR_API = (
     "releasePopout",
     "requestPopout",
     "run",
-    "setCenterHoverRevealSuppressed",
+    "sessionLocked",
     "shell",
     "showTooltip",
     "switchPanelFrom",
@@ -195,6 +194,7 @@ PLUGIN_SHELL_API = (
     "pluginId",
     "pluginShellForBarEntry",
     "serviceFor",
+    "sessionLocked",
     "summon",
     "toggle",
     "updateEntryInline",
@@ -267,7 +267,19 @@ def test_widgets_read_only_what_the_plugin_facades_expose() -> None:
     assert {"serviceFor", "run"} <= seen, "the scan matched nothing it should"
 
 
-# What the widgets take from qs.Commons and qs.Ui beyond the facades above (Omarchy 4.5.0-3):
+@pytest.mark.parametrize(
+    "qml", [p for folder in FOLDERS for p in sorted(folder.rglob("*.qml"))], ids=lambda p: p.name
+)
+def test_a_widget_that_asks_for_a_tooltip_says_when_it_is_hovered(qml: Path) -> None:
+    """Since Omarchy 4.6.0-1 the bar shows and keeps a tooltip only while its target's
+    `tooltipHovered` is true (Bar.qml:615-617, 1729, 1782): without it, showTooltip is a
+    silent no-op."""
+    code = qml_code(qml)
+    if "showTooltip(" in code:
+        assert re.search(r"^\s*readonly property bool tooltipHovered:", code, re.M)
+
+
+# What the widgets take from qs.Commons and qs.Ui beyond the facades above (Omarchy 4.6.0-1):
 # the singleton paths, and each Ui type with the members it is used through. Neither is a
 # published API, and a rename there is no load error —
 # an undefined size is a zero-width widget and one journal warning — so both are pinned, and
@@ -283,7 +295,6 @@ COMMONS_USED = (
     "Style.spaceReal",
     "Style.spacing.controlPaddingX",
     "Style.spacing.sm",
-    "Util.shellQuote",
 )
 UI_USED = {"BarWidget": ("bar", "barSize", "moduleName", "setting", "vertical")}
 COMMONS_RE = re.compile(r"\b(?:Style|Color|Util)(?:\.[A-Za-z_]\w*)+")
@@ -303,7 +314,7 @@ def test_widgets_use_only_the_pinned_commons_and_ui_members_and_omarchy_still_de
         return
     registry = (OMARCHY_SHELL / "services/PluginRegistry.qml").read_text()
     assert "manifest.schemaVersion !== 1" in registry, (
-        "PluginRegistry.qml:48 moved: every manifest here is 1"
+        "PluginRegistry.qml:51 moved: every manifest here is 1"
     )
     ui_types = set(re.findall(r"^(\w+) \d", qmldir.read_text(), re.M))
     assert {t for q in qmls for t in TYPE_RE.findall(qml_code(q))} & ui_types == set(UI_USED)
@@ -396,7 +407,7 @@ def plugin(request: pytest.FixtureRequest, box: Box) -> Plugin:
 
 def test_install_links_the_folder_rescans_it_and_enables_it_once(plugin: Plugin) -> None:
     """One rescan, one enable, and no placement on it: a --section would splice a clonedFrom
-    copy straight back out of the stock widget's slot (PluginRegistry.qml:577-578)."""
+    copy straight back out of the stock widget's slot (PluginRegistry.qml:581-582)."""
     box = plugin.box
     bar_shell(box)
     plugin.run()
@@ -501,7 +512,7 @@ def test_a_refusing_shell_is_named_as_it_refused_not_as_absent(plugin: Plugin) -
 
 def test_undo_disables_it_first_then_takes_the_link_and_the_marker_away(plugin: Plugin) -> None:
     """Disabled while still installed: the clonedFrom entry is what hands the slot back to
-    the stock widget (PluginRegistry.qml:587 -> restoreCloneSource:460-484)."""
+    the stock widget (PluginRegistry.qml:591 -> restoreCloneSource:460-484)."""
     box = plugin.box
     bar_shell(box)
     plugin.run()
@@ -517,7 +528,7 @@ def test_undo_disables_it_first_then_takes_the_link_and_the_marker_away(plugin: 
 def test_undo_with_no_shell_answering_hands_the_slot_back_in_the_file(plugin: Plugin) -> None:
     """With nothing answering there is no in-memory copy to take an edit back, so the swap
     the disable would do is done in shell.json itself — a layout entry naming a plugin that
-    is gone is a 0-width slot next session (Bar.qml:2741, :2747)."""
+    is gone is a 0-width slot next session (Bar.qml:3062, :2747)."""
     box = plugin.box
     path = bar_shell(box, layout=[{"id": plugin.id}])
     box.stub("omarchy-plugin-disable", "exit 1\n")

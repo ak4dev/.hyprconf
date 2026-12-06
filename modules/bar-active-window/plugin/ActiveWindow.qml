@@ -2,15 +2,14 @@
 // omarchy.active-window widget (README.md beside this file has the behaviour
 // and the setting; NOTICE carries Omarchy's MIT notice, which every copy of
 // its code must). Deltas from the stock widget, and all of them
-// (shell/plugins/bar/widgets/ActiveWindow.qml, Omarchy 4.5.0-3):
+// (shell/plugins/bar/widgets/ActiveWindow.qml, Omarchy 4.6.0-1):
 //   1. the stock character budget laid out on two caption-size lines
 //      (lineWidth, wrapMode, maximumLineCount);
 //   2. implicitWidth off contentWidth, the widest painted line, so a short
 //      title takes only the room it needs (stock: Math.min of maxLabelWidth
 //      and implicitWidth, one line);
 //   3. source only, same behaviour: the stock widget's two identical close
-//      branches (:54-57) merged into one `||` and its unused `import
-//      Quickshell` dropped; re-apply both deliberately.
+//      branches (:55-58) merged into one `||`; re-apply it deliberately.
 // moduleName stays "omarchy.active-window": built-in ids inside plugin code
 // are stable IPC targets, and the manifest's clonedFrom is what maps this
 // copy onto them — the rule omarchy-plugin-clone follows.
@@ -35,6 +34,7 @@ BarWidget {
   // Settings). The same number of characters at caption size over two lines
   // needs maxWidth × caption/body ÷ 2 px per line.
   readonly property int maxLabelWidth: Number(setting("maxWidth", 280))
+  readonly property bool tooltipHovered: visible && opacity > 0 && mouseArea.containsMouse
   readonly property real lineWidth: Math.max(
     24, Math.round(maxLabelWidth * Style.font.caption / Style.font.body / 2))
 
@@ -70,6 +70,7 @@ BarWidget {
   }
 
   MouseArea {
+    id: mouseArea
     anchors.fill: parent
     hoverEnabled: true
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton

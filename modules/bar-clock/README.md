@@ -4,7 +4,7 @@
 
 Keeps Omarchy's own bar clock, `omarchy.clock`, on a format that prints
 seconds: `hh:mm:ss AP`. The stock clock ticks every second for such a format
-and once a minute otherwise (`shell/plugins/panels/clock/BarWidget.qml:34,126`),
+and once a minute otherwise (`shell/plugins/panels/clock/BarWidget.qml:32,134`),
 so there is no widget here — only the format, set with Omarchy's own
 `omarchy bar set` (`bin/omarchy-bar:426-456`) on any run that finds the clock
 printing none.
@@ -50,4 +50,4 @@ position, it sticks only after a full `hyprconf --undo`, which also removes the
 hook. A folder an earlier install moved aside is left where it is: delete
 `~/.config/omarchy/plugins/.hyprconf.clock.bak.<ts>` yourself.
 
-## Verified against Omarchy 4.5.0-3
+## Verified against Omarchy 4.6.0-1

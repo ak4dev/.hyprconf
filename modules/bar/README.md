@@ -4,7 +4,7 @@
 
 Keeps Omarchy's bar on the **top** edge. A 200 ms press-and-hold, or a drag of a
 few pixels, on any empty stretch of the bar moves it to whichever screen edge
-the pointer is let go nearest (`shell/plugins/bar/Bar.qml:2291,2482-2540`,
+the pointer is let go nearest (`shell/plugins/bar/Bar.qml:2625,2799-2540`,
 `:634`), so a slow click between two widgets can send it to the side. Omarchy
 has no setting that locks it. Any run that finds `bar.position` set to `bottom`,
 `left` or `right` puts it back with Omarchy's own `omarchy bar position top`,
@@ -37,4 +37,4 @@ Omarchy reads as top, `shell/plugins/bar/BarModel.js:12-15`) is left as it is.
 default (`config/omarchy/shell.json:8`), so there is nothing to restore. A move
 sticks again only after a full `hyprconf --undo`, which also removes the hook.
 
-## Verified against Omarchy 4.5.0-3
+## Verified against Omarchy 4.6.0-1

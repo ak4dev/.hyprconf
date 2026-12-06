@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # hyprconf-yubikey — FIDO2 (YubiKey) unlock of the LUKS2 root at boot.
-# This header is the provenance: what was read on the box, and where (Omarchy 4.5.0-3,
-# limine-mkinitcpio-hook 1.40.0-2, mkinitcpio 42.2, systemd 262.1).
+# This header is the provenance: what was read on the box, and where (Omarchy 4.6.0-1,
+# limine-mkinitcpio-hook 1.41.0-2, mkinitcpio 42.2, systemd 262.2).
 #
 #   * Omarchy has no route for this. `omarchy commands --json` has none that touches
-#     systemd-cryptenroll, mkinitcpio HOOKS or the kernel cmdline; /usr/share/omarchy/bin
-#     has omarchy-setup-security-fido2 (PAM: sudo + polkit, setup_pam_config :19-41 —
-#     `hyprconf-yubikey sudo` hands over to it) and omarchy-refresh-limine (rewrites
-#     /boot/limine.conf, no cmdline). Rule 1 checked, and this is the gap.
+#     systemd-cryptenroll or mkinitcpio HOOKS; omarchy-setup-security-fido2 is PAM only
+#     (sudo + polkit — `hyprconf-yubikey sudo` hands over to it). Its boot tools carry the
+#     rest: omarchy-boot-cmdline for the kernel parameters and omarchy-boot-rebuild for
+#     the images, as its own hibernation setup uses them (omarchy-hibernation-setup:221,236).
+#     Rule 1 checked: the HOOKS drop-in and the keyslots are the gap.
 #   * Initramfs. /etc/mkinitcpio.conf.d/00-omarchy-hooks.conf sets the busybox chain
-#     (… block encrypt filesystems fsck btrfs-overlayfs; omarchy_hooks.conf, which held
-#     it before 4.5, adjusts it), and `encrypt` cannot do FIDO2;
+#     (… autodetect omarchy-splash … block encrypt filesystems fsck omarchy-snapshot-overlay
+#     omarchy-restore, :45; omarchy_hooks.conf adjusts it), and `encrypt` cannot do FIDO2;
 #     systemd's sd-encrypt can (/usr/lib/initcpio/install/sd-encrypt bundles
 #     libcryptsetup-token-systemd-fido2.so and libfido2 and reads rd.luks.name= /
 #     rd.luks.options=). mkinitcpio concatenates /etc/mkinitcpio.conf.d/*.conf in
@@ -27,21 +28,20 @@
 #     only it knows which one wins — the assembled order is not the load order (verified
 #     here: /etc/default/limine's parameters come out BEFORE the drop-ins'). So nothing
 #     here parses those files: it asks, `limine-entry-tool --get-cmdline default`, the
-#     move Omarchy makes for the same reason (migrations/1791581004.sh:94).
-#     The two rd.luks.* parameters go in as a drop-in in /etc/limine-entry-tool.d/, the
-#     way omarchy-hibernation-setup writes resume.conf there (:213-221, `| sudo tee`),
-#     and the assembled cmdline is read back to prove they reach the kernel — which
-#     also catches /etc/default/limine assigning with `=` rather than `+=`
-#     (/etc/limine-entry-tool.conf:54-59, "Operators"). That file is never edited:
+#     move Omarchy makes for the same reason (migrations/1791581004.sh:98).
+#     The two rd.luks.* parameters go in as Omarchy's own named group,
+#     `omarchy-boot-cmdline set zz-hyprconf-fido2` (/etc/limine-entry-tool.d/<name>.conf,
+#     bin/omarchy-boot-cmdline:9-11), and the assembled cmdline is read back to prove they
+#     reach the kernel — which also catches /etc/default/limine assigning with `=` rather
+#     than `+=` (/etc/limine-entry-tool.conf:63-68, "Operators"). That file is never edited:
 #     cryptdevice= stays, so the box still boots through `encrypt` if Omarchy ever
 #     rewrites its hooks drop-in back to busybox.
-#   * Rebuild. limine-mkinitcpio, the rebuild Omarchy runs after its own drop-in changes
-#     (omarchy-hibernation-setup:127,149,242, omarchy-hibernation-remove, its migrations) —
-#     not limine-update, which re-deploys the bootloader binary and builds a second time
-#     and is for repairing a failed hook (migration 1785273276.sh). It exits 0 even when
-#     a build failed (/usr/share/libalpm/scripts/limine-mkinitcpio-install:230 error_msg,
-#     :315 `process_kernel … || true`; Omarchy records the same at
-#     migrations/1789325478.sh:39-40 and omarchy-hibernation-setup:125), so status AND output are both checked.
+#   * Rebuild. omarchy-boot-rebuild, Omarchy's own after a cmdline or initramfs change. On
+#     Limine it runs limine-mkinitcpio and fails on its status or on "mkinitcpio failed
+#     for kernel" (bin/omarchy-boot-rebuild:66-75); limine-mkinitcpio-install fails a
+#     build or an entry that did not install (/usr/share/libalpm/scripts/
+#     limine-mkinitcpio-install:338-342), but a kernel it skips still exits 0 (:132, :159,
+#     :325 `process_kernel … || true`), so the output is read for any ERROR: line as well.
 #   * The passphrase. crypttab(5) token-timeout=: "Once the specified timeout elapsed
 #     authentication via password is attempted … Pass 0 to turn off the timeout and wait
 #     forever", so the drop-in's token-timeout=0 is what takes the prompt off the boot. The
@@ -73,9 +73,9 @@ set -uo pipefail
 # into the prompt (a pytest run has no tty).
 : "${_HYPRCONF_ASSUME_TTY:=}"
 
-DROPIN=zz-hyprconf-fido2.conf  # both drop-ins' basename: `zz-` sorts last
-HOOKS_DROPIN=$_HYPRCONF_MKINITCPIO_D/$DROPIN
-LIMINE_DROPIN=$_HYPRCONF_LIMINE_CONF_D/$DROPIN
+CMDLINE_GROUP=zz-hyprconf-fido2  # both drop-ins' name: `zz-` sorts last
+HOOKS_DROPIN=$_HYPRCONF_MKINITCPIO_D/$CMDLINE_GROUP.conf
+LIMINE_DROPIN=$_HYPRCONF_LIMINE_CONF_D/$CMDLINE_GROUP.conf  # where omarchy-boot-cmdline puts it on Limine
 
 DEVICE=""          # --device
 YES=0              # --yes
@@ -149,11 +149,12 @@ anything is; cryptdevice= is kept):
                         (only when there is none) prints a recovery key: WRITE IT DOWN
        cryptsetup open --test-passphrase --key-slot=<recovery slot> <dev>
                         type the recovery key back — it is the only way in without the key
-  4. $LIMINE_DROPIN — first, so an abort between the two drop-ins
-     leaves the inert state (rd.luks.* is ignored by the busybox encrypt hook; the
-     systemd hooks without rd.luks.* would poison the next rebuild). A
-     limine-entry-tool drop-in, the way Omarchy's hibernation setup adds resume= (its
-     resume.conf, in the same directory):
+  4. omarchy-boot-cmdline set $CMDLINE_GROUP ($LIMINE_DROPIN) — first, so an abort
+     between the two drop-ins leaves the inert state (rd.luks.* is ignored by the busybox
+     encrypt hook; the systemd hooks without rd.luks.* would poison the next rebuild).
+     Omarchy's own tool for a named group of parameters, as its hibernation setup adds
+     resume= (its
+     group, \`omarchy-boot-cmdline set resume\`):
        KERNEL_CMDLINE[default]+=" rd.luks.name=<UUID>=<name> rd.luks.options=<UUID>=fido2-device=auto,token-timeout=0"
      token-timeout=0: the boot waits for the key and never offers a passphrase prompt
      <name> being the mapper the root is opened under, taken from the cmdline limine
@@ -163,12 +164,14 @@ anything is; cryptdevice= is kept):
      competing parameter is written.
   5. $HOOKS_DROPIN rewrites Omarchy's HOOKS for the systemd
      initramfs: udev->systemd, encrypt->sd-encrypt, keymap->sd-vconsole,
-     btrfs-overlayfs->sd-btrfs-overlayfs (when installed), consolefont and resume
-     dropped, everything else kept
-  6. limine-mkinitcpio — rebuilds the boot images (UKI or initramfs, per limine's
+     omarchy-splash->plymouth (Omarchy's splash runs only in a busybox initramfs),
+     omarchy-snapshot-overlay->sd-btrfs-overlayfs (dropped where that is not installed),
+     consolefont, resume and omarchy-restore (systemd-boot's restore; Limine restores
+     through limine-snapper-restore) dropped, everything else kept
+  6. omarchy-boot-rebuild — rebuilds the boot images (UKI or initramfs, per limine's
      ENABLE_UKI) and the Limine entries: the same rebuild Omarchy's own hibernation
-     setup runs after changing its drop-in. It exits 0 even when a build failed, so its
-     output is checked for any "ERROR:" line; read its output above for what it wrote.
+     setup runs. A skipped kernel still exits 0, so its output is checked for any
+     "ERROR:" line as well; read its output above for what it wrote.
      A failed build leaves the previous image in place, which still boots.
   7. systemd-cryptenroll --wipe-slot=password <dev> — every passphrase slot goes, only
      once the rebuild succeeded; the header is read back to prove the key and the
@@ -194,7 +197,7 @@ set-x11-keymap).
 
 snapshot boots: read-only snapshots started from the Limine menu keep their writable
 overlay only when limine-mkinitcpio-hook ships sd-btrfs-overlayfs (the drop-in swaps to
-it); an older limine-mkinitcpio-hook without it loses the overlay under systemd init.
+it); an older limine-mkinitcpio-hook without it has no overlay under systemd init.
 Normal boots are unaffected either way.
 
 revert: \`hyprconf-yubikey disable\` puts the boot config back on Omarchy's encrypt hook
@@ -324,7 +327,7 @@ check_layout() {
 preflight() {
     have omarchy-pkg-add || die "omarchy-pkg-add not found — hyprconf-yubikey runs on Omarchy only"
     have systemd-cryptenroll || die "systemd-cryptenroll not found (package systemd)"
-    have limine-mkinitcpio || die "limine-mkinitcpio not found (package limine-mkinitcpio-hook) — Omarchy boots with Limine"
+    have omarchy-boot-rebuild || die "omarchy-boot-rebuild not found — update Omarchy (4.6 or later)"
     have limine-entry-tool || die "limine-entry-tool not found (package limine-mkinitcpio-hook) — it is the only thing that can say what the kernel cmdline ends up being"
     have jq || die "jq not found (Omarchy's base ships it) — the LUKS header is read as JSON before any slot is wiped"
     check_layout
@@ -368,7 +371,7 @@ take_snapshot() {
 
 # write_file_once <path> <what>: content on stdin; a no-op when the file already holds it
 # (byte for byte), else mkdir -p + tee, and CHANGED. tee keeps the target's owner and mode
-# — the way Omarchy writes its own drop-ins (omarchy-hibernation-setup:220, `| sudo tee`).
+# — the way Omarchy writes its own mkinitcpio drop-in (omarchy-hibernation-setup:226, `| sudo tee`).
 write_file_once() {
     local path=$1 what=$2 content
     content=$(cat)
@@ -409,14 +412,11 @@ for _hyprconf_hook in "${HOOKS[@]}"; do
     udev) _hyprconf_hooks+=(systemd) ;;
     encrypt) _hyprconf_hooks+=(sd-encrypt) ;;
     keymap) _hyprconf_hooks+=(sd-vconsole) ;;
-    btrfs-overlayfs)
-      if [[ -r /usr/lib/initcpio/install/sd-btrfs-overlayfs ]]; then
-        _hyprconf_hooks+=(sd-btrfs-overlayfs)
-      else
-        _hyprconf_hooks+=(btrfs-overlayfs)
-      fi
+    omarchy-splash) _hyprconf_hooks+=(plymouth) ;;
+    omarchy-snapshot-overlay)
+      if [[ -r /usr/lib/initcpio/install/sd-btrfs-overlayfs ]]; then _hyprconf_hooks+=(sd-btrfs-overlayfs); fi
       ;;
-    consolefont | resume | '') ;;
+    consolefont | resume | omarchy-restore | '') ;;
     *) _hyprconf_hooks+=("$_hyprconf_hook") ;;
   esac
 done
@@ -430,10 +430,20 @@ RD_OPTIONS=fido2-device=auto,token-timeout=0  # the drop-in's rd.luks.options= v
 # the cmdline, since re-running enroll rewrites it.
 RD_OPTIONS_OLD=fido2-device=auto
 
-# limine_dropin_content <uuid> <mapper>: one line, the shape Omarchy's
-# omarchy-hibernation-setup writes resume.conf in (KERNEL_CMDLINE[default]+=" ...").
-limine_dropin_content() {
-    printf 'KERNEL_CMDLINE[default]+=" rd.luks.name=%s=%s rd.luks.options=%s=%s"\n' "$1" "$2" "$1" "$RD_OPTIONS"
+# limine_params <uuid> <mapper>: the group's parameters; omarchy-boot-cmdline writes them as
+# one KERNEL_CMDLINE[default]+=" ..." line, and `get` reads them back.
+limine_params() {
+    printf 'rd.luks.name=%s=%s rd.luks.options=%s=%s' "$1" "$2" "$1" "$RD_OPTIONS"
+}
+
+set_cmdline_group() {  # <params>
+    if [[ $(omarchy-boot-cmdline get "$CMDLINE_GROUP") == "$1" ]]; then
+        info "$LIMINE_DROPIN: already in place"
+        return 0
+    fi
+    run_root omarchy-boot-cmdline set "$CMDLINE_GROUP" "$1" || die "omarchy-boot-cmdline could not set $CMDLINE_GROUP"
+    CHANGED=1
+    info "$LIMINE_DROPIN: written (rd.luks.* kernel parameters)"
 }
 
 # --- The kernel cmdline: asked for, never parsed ---
@@ -564,26 +574,24 @@ verify_limine_dropin() {  # <uuid> <mapper>
 
 # --- The rebuild ---
 
-# limine-mkinitcpio exits 0 even when a build fails (see the header), so keep its output
-# and refuse any "ERROR:" line — error_msg's prefix in /usr/lib/limine/limine-common-
-# functions:29-31 and in /usr/bin/limine-entry-tool:52-54. That is every failure
-# limine-mkinitcpio-install reports (:132, :159, :230, :259, :272) plus whatever
-# limine-entry-tool says when --add-uki/--add-kernel fails, whose status :234-235, :266
-# and :275 discard — an image that built but never reached the ESP (that text was not
-# observed: the native binary cannot be run read-only). Nothing else is judged here: the
-# record of what was written is limine-mkinitcpio's own output, live on stderr above.
+# A kernel limine-mkinitcpio skips still exits 0 (see the header), so keep the output and
+# refuse any "ERROR:" line — error_msg's prefix in /usr/lib/limine/limine-common-
+# functions:29-31 and in /usr/bin/limine-entry-tool:52-54: every failure
+# limine-mkinitcpio-install reports (:132, :159, :238, :267, :281) and whatever
+# limine-entry-tool says when --add-uki/--add-kernel fails (:196-211). Nothing else is
+# judged here: the record of what was written is the rebuild's own output, live on stderr.
 rebuild_boot() {
     local out rc=0
-    info "Rebuilding the boot images and the Limine entries (limine-mkinitcpio) ..."
-    # Live on stderr and kept; pipefail hands limine-mkinitcpio's status through tee.
-    out=$(run_root limine-mkinitcpio 2>&1 | tee /dev/stderr) || rc=$?
+    info "Rebuilding the boot images and the Limine entries (omarchy-boot-rebuild) ..."
+    # Live on stderr and kept; pipefail hands omarchy-boot-rebuild's status through tee.
+    out=$(run_root omarchy-boot-rebuild 2>&1 | tee /dev/stderr) || rc=$?
     if ((rc != 0)); then
-        die "limine-mkinitcpio exited $rc — the boot images on the ESP are the previous ones and still boot (limine installs an image only after it built); fix the error above, then: sudo limine-mkinitcpio"
+        die "omarchy-boot-rebuild exited $rc — the boot images on the ESP are the previous ones and still boot (limine installs an image only after it built); fix the error above, then: sudo omarchy-boot-rebuild"
     fi
     if grep -q -F -e "ERROR:" <<<"$out"; then
-        die "limine-mkinitcpio reported an error (it exits 0 regardless) — the boot image on the ESP is the previous one and still boots (limine installs an image only after it built); fix the error above, then: sudo limine-mkinitcpio"
+        die "the rebuild reported an error (a skipped kernel still exits 0) — the boot image on the ESP is the previous one and still boots (limine installs an image only after it built); fix the error above, then: sudo omarchy-boot-rebuild"
     fi
-    info "Boot images rebuilt — limine-mkinitcpio's output above says which."
+    info "Boot images rebuilt — the output above says which."
 }
 
 # --- Subcommands ---
@@ -602,8 +610,8 @@ cmd_enroll() {
     ! limine_default_is_plain ||
         die "$_HYPRCONF_LIMINE_DEFAULT assigns KERNEL_CMDLINE[default] with = — that replaces every parameter the drop-ins in $_HYPRCONF_LIMINE_CONF_D add, Omarchy's included (/etc/limine-entry-tool.conf: \"/etc/default/limine overrides any drop-in configs\"), so $LIMINE_DROPIN could never reach the kernel; make it += first"
     info "Device: $DEV (LUKS2, UUID $DEV_UUID)"
-    info "Drop-in $LIMINE_DROPIN: $(limine_dropin_content "$DEV_UUID" "$MAPPER")"
-    confirm "Enrol the plugged-in FIDO2 key as the only way to unlock $DEV at boot (installs libfido2, snapshot, LUKS slot, recovery key, initramfs drop-in, cmdline drop-in, limine-mkinitcpio, then WIPES every passphrase slot)?"
+    info "Kernel parameters ($LIMINE_DROPIN): $(limine_params "$DEV_UUID" "$MAPPER")"
+    confirm "Enrol the plugged-in FIDO2 key as the only way to unlock $DEV at boot (installs libfido2, snapshot, LUKS slot, recovery key, initramfs drop-in, cmdline drop-in, omarchy-boot-rebuild, then WIPES every passphrase slot)?"
     install_libfido2
     check_token
     take_snapshot
@@ -624,7 +632,7 @@ cmd_enroll() {
     # own fact), but a hooks drop-in with no rd.luks.* turns the NEXT rebuild from any
     # source — a kernel upgrade — into a systemd initramfs that never unlocks the root.
     # disable_boot_config removes in the mirror order (hooks first) for the same reason.
-    write_file_once "$LIMINE_DROPIN" "rd.luks.* kernel parameters" < <(limine_dropin_content "$DEV_UUID" "$MAPPER")
+    set_cmdline_group "$(limine_params "$DEV_UUID" "$MAPPER")"
     verify_limine_dropin "$DEV_UUID" "$MAPPER"
     write_file_once "$HOOKS_DROPIN" "systemd initramfs hooks" < <(dropin_content)
     rebuild_boot
@@ -688,7 +696,13 @@ wipe_passphrase() {
 
 disable_boot_config() {
     remove_file "$HOOKS_DROPIN"
-    remove_file "$LIMINE_DROPIN"
+    if [[ -e $LIMINE_DROPIN ]]; then
+        run_root omarchy-boot-cmdline unset "$CMDLINE_GROUP" || die "omarchy-boot-cmdline could not unset $CMDLINE_GROUP"
+        CHANGED=1
+        info "$LIMINE_DROPIN: removed"
+    else
+        info "$LIMINE_DROPIN: already absent"
+    fi
     if ((CHANGED)); then
         rebuild_boot
     else

@@ -166,7 +166,7 @@ commit() {
 """
 # The running shell's three shell.json writes, one template: every layout entry is a
 # bare id or an object with one (bin/omarchy-bar:190); an enable swaps a clonedFrom copy
-# into the slot of the id it was cloned from (shell/services/PluginRegistry.qml:561-566)
+# into the slot of the id it was cloned from (shell/services/PluginRegistry.qml:565-570)
 # and a disable hands the whole entry back, settings included (:587 -> restoreCloneSource:460-484).
 _EDIT = """
 json="$HOME/.config/omarchy/shell.json"
@@ -214,6 +214,16 @@ def bar_shell(box: Box, layout: list | None = None) -> Path:
 # A sudo that runs its arguments as the box's user, past its own `--` / `-n`, so a
 # root write lands in the box's /etc.
 SUDO_RUNS = 'while (($#)); do case $1 in -- | -n) shift ;; *) break ;; esac; done\nexec "$@"\n'
+# omarchy-boot-cmdline's Limine half, faithful to bin/omarchy-boot-cmdline (4.6.0-1): one
+# `KERNEL_CMDLINE[default]+=" PARAMS"` line per group, at the box's limine-entry-tool.d.
+BOOT_CMDLINE_FAKE = r"""d=$_HYPRCONF_LIMINE_CONF_D action=$1 name=$2
+shift 2
+case $action in
+set) mkdir -p "$d" && printf 'KERNEL_CMDLINE[default]+=" %s"\n' "$*" >"$d/$name.conf" ;;
+unset) rm -f "$d/$name.conf" ;;
+get) [[ ! -f $d/$name.conf ]] || sed -n 's/^KERNEL_CMDLINE\[default\]+="[[:space:]]*\(.*\)"[[:space:]]*$/\1/p' "$d/$name.conf" ;;
+esac
+"""
 # A git that never reaches the network: a clone of a directory is real (the curl path
 # clones a throwaway checkout); a clone of a URL is modelled, the directory, a .git and
 # the --revision pin as HEAD, which fetch + checkout move. Anything else does nothing.
@@ -338,8 +348,6 @@ class Box:
             "_HYPRCONF_UDEV_RULES": str(self.etc / "udev/rules.d"),
             "_HYPRCONF_FIREFOX_POLICIES": str(self.etc / "firefox/policies"),
             "_HYPRCONF_LIMINE_CONF_D": str(self.etc / "limine-entry-tool.d"),
-            # A packaged file a module reads, absent unless a test puts it there.
-            "_HYPRCONF_PORTALS": str(self.tmp / "xdg-desktop-portal/hyprland-portals.conf"),
             **{k: os.environ[k] for k in GIT_IDENTITY},
         }
 

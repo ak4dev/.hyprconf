@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import SUDO_RUNS, Box
+from conftest import BOOT_CMDLINE_FAKE, SUDO_RUNS, Box
 
 # The tool reads the LUKS header as JSON with jq (Omarchy's base ships it).
 pytestmark = pytest.mark.skipif(shutil.which("jq") is None, reason="jq is not installed")
@@ -24,9 +24,10 @@ TOOL = MODULE / "bin" / "hyprconf-yubikey"
 
 # Omarchy 4.0.0's /etc/mkinitcpio.conf.d/omarchy_hooks.conf, verbatim; its
 # omarchy_resume.conf then appends resume. Unchanged in 4.0.3-1.
+# The busybox baseline (/etc/mkinitcpio.conf.d/00-omarchy-hooks.conf:45, Omarchy 4.6.0-1)
 OMARCHY_HOOKS = (
-    "base udev plymouth keyboard autodetect microcode modconf kms keymap "
-    "consolefont block encrypt filesystems fsck btrfs-overlayfs"
+    "base udev keyboard autodetect omarchy-splash microcode modconf kms keymap consolefont "
+    "block encrypt filesystems fsck omarchy-snapshot-overlay omarchy-restore"
 )
 UUID = "11111111-2222-3333-4444-555555555555"
 UUID2 = "66666666-7777-8888-9999-000000000000"
@@ -39,7 +40,8 @@ LIMINE_LINE = f'KERNEL_CMDLINE[default]+="{CMDLINE}"'
 RD_OPTS = f"rd.luks.options={UUID}=fido2-device=auto,token-timeout=0"
 # what 8.1.2 and earlier wrote: the passphrase after 30 s
 RD_OPTS_OLD = f"rd.luks.options={UUID}=fido2-device=auto"
-DROPIN_NAME = "zz-hyprconf-fido2.conf"
+GROUP = "zz-hyprconf-fido2"  # the omarchy-boot-cmdline group, and the hooks drop-in's name
+DROPIN_NAME = f"{GROUP}.conf"
 # The proof the passphrase wipe stands on: the FIDO2 token alone (--token-only on its own
 # would accept any PIN-less token in the header).
 TOKEN_PROOF = f"cryptsetup open --test-passphrase --token-only --token-type systemd-fido2 {DEV}"
@@ -48,10 +50,10 @@ KERNEL_VERSION = "7.1.8-arch1-3"
 # /etc/vconsole.conf as systemd-localed writes it on a stock Omarchy
 VCONSOLE = "KEYMAP=us\nXKBLAYOUT=us\nXKBMODEL=pc105+inet\nXKBOPTIONS=terminate:ctrl_alt_bksp\n"
 # The first-layout list Omarchy's guard withholds vconsole.conf for, copied verbatim
-# (/etc/mkinitcpio.conf.d/omarchy_hooks.conf; its second copy is default/hypr/input.lua:5-8).
+# (/etc/mkinitcpio.conf.d/omarchy_hooks.conf; its second copy is default/hypr/input.lua:8).
 NON_LATIN = "af am ara bd bg by et ge gr il in iq ir kg kh kz la lk mk mm mn mv np rs ru sy th tj ua".split()
 # What limine-mkinitcpio-install prints (error_msg) when a build fails, verbatim, and the
-# silent skip at :104 — no build message, and the image on the ESP stays the old one.
+# skip at :132 — no build at all, and the image on the ESP stays the old one.
 BUILD_FAILED = f"ERROR: mkinitcpio failed for kernel {KERNEL_VERSION}, skipping."
 KERNEL_SKIPPED = f"ERROR: kernel name of '/usr/lib/modules/{KERNEL_VERSION}' is empty, skipping."
 # Hardcoded in the shipped drop-in (root sources it at every rebuild, so it carries no
@@ -67,7 +69,7 @@ LSBLK_STOCK = (
 )
 
 # The bodies this tool's externals need over the box's recording stubs. limine-update is
-# deliberately absent: the rebuild is limine-mkinitcpio, so a call to it finds no fake
+# deliberately absent: the rebuild is omarchy-boot-rebuild, so a call to it finds no fake
 # and test_every_external_the_tool_calls_has_a_fake turns red.
 STUBS = {
     "sudo": SUDO_RUNS,
@@ -109,8 +111,9 @@ STUBS = {
         '  *" --fido2-device=auto "*) touch "$FAKE_STATE/fido2-slot" ;;\nesac\nexit 0\n'
     ),
     "mkinitcpio": "exit 0\n",
-    # limine-mkinitcpio exits 0 whatever mkinitcpio did (`|| true` in
-    # limine-mkinitcpio-install): "fail" is that case, "exit1" the one that exits 1
+    # "fail" prints the build's error_msg and exits 0, as limine-mkinitcpio-hook before 1.41
+    # did (omarchy-boot-rebuild fails on the line itself); "skipped" is 1.41's own exit-0
+    # skip (:132); "exit1" the one that exits 1
     "limine-mkinitcpio": (
         "case ${FAKE_LIMINE_MKINITCPIO:-ok} in\n"
         f'  ok) echo "Building UKI for linux ({KERNEL_VERSION})" ;;\n'
@@ -119,6 +122,13 @@ STUBS = {
         '  exit1) echo "ERROR: FAT32 boot partition not found." >&2; exit 1 ;;\n'
         "esac\nexit 0\n"
     ),
+    # omarchy-boot-rebuild on Limine: limine-mkinitcpio, failing only on "mkinitcpio failed
+    # for kernel" (bin/omarchy-boot-rebuild:66-75) — a skipped kernel still exits 0
+    "omarchy-boot-rebuild": (
+        'log=$(limine-mkinitcpio "$@" 2>&1); rc=$?\nprintf \'%s\\n\' "$log" >&2\n'
+        "grep -q 'mkinitcpio failed for kernel' <<<\"$log\" && exit 1\nexit $rc\n"
+    ),
+    "omarchy-boot-cmdline": BOOT_CMDLINE_FAKE,
     # the cmdline limine assembles out of its four config layers: /etc/default/limine
     # first, the drop-ins after it, a plain `=` there replacing them all
     # (/etc/limine-entry-tool.conf:38-43). FAKE_BASE_CMDLINE replaces that first layer,
@@ -151,9 +161,14 @@ STUBS = {
 }
 
 
+def dropin_params(mapper: str) -> str:
+    """The parameters enroll hands omarchy-boot-cmdline, exactly."""
+    return f"rd.luks.name={UUID}={mapper} {RD_OPTS}"
+
+
 def dropin_for(mapper: str) -> str:
-    """The limine drop-in enroll writes, exactly (omarchy-hibernation-setup:220)."""
-    return f'KERNEL_CMDLINE[default]+=" rd.luks.name={UUID}={mapper} {RD_OPTS}"\n'
+    """The limine drop-in omarchy-boot-cmdline writes for them (bin/omarchy-boot-cmdline:44)."""
+    return f'KERNEL_CMDLINE[default]+=" {dropin_params(mapper)}"\n'
 
 
 LIMINE_DROPIN = dropin_for("root")
@@ -245,7 +260,7 @@ def unpadded(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", text)
 
 
-MUTATORS = {"omarchy-pkg-add", "systemd-cryptenroll", "limine-mkinitcpio",
+MUTATORS = {"omarchy-pkg-add", "systemd-cryptenroll", "limine-mkinitcpio", "omarchy-boot-rebuild",
             "mkinitcpio", "omarchy-snapshot"}  # fmt: skip
 
 
@@ -274,7 +289,7 @@ def _assert_configured(box: Box, mapper: str = "root") -> None:
 
 
 def test_install_links_the_tool_and_a_second_run_writes_nothing(box: Box) -> None:
-    """~/.local/bin is on the session PATH (default/bash/env-bootstrap:59-60); a re-created link would have a new inode."""
+    """~/.local/bin is on the session PATH (default/bash/env-bootstrap:80-81); a re-created link would have a new inode."""
     bin_dir = box.home / ".local" / "bin"
     bin_dir.mkdir(parents=True)
     (bin_dir / "hyprconf-yubikey").write_text("# the copy releases before the module split left")
@@ -333,8 +348,8 @@ def test_enroll_happy_path(box: Box) -> None:
     # only after the confirmation, then the inert cmdline drop-in before the hooks one
     # (rd.luks.* without the systemd hooks is ignored by the busybox initramfs; the
     # hooks without rd.luks.* make an initramfs that cannot unlock the root), and the
-    # rebuild last — limine-mkinitcpio alone, which runs mkinitcpio for every kernel
-    # itself (the mkinitcpio on Omarchy's PATH is limine's interactive wrapper)
+    # rebuild last — omarchy-boot-rebuild, whose limine-mkinitcpio runs mkinitcpio for
+    # every kernel itself (the mkinitcpio on Omarchy's PATH is limine's interactive wrapper)
     assert_order(
         calls,
         "lsblk -rno PATH,FSTYPE,FSVER,UUID",
@@ -348,9 +363,9 @@ def test_enroll_happy_path(box: Box) -> None:
         TOKEN_PROOF,
         f"systemd-cryptenroll --unlock-fido2-device=auto --recovery-key {DEV}",
         f"cryptsetup open --test-passphrase --key-slot=2 {DEV}",
-        f"tee -- {box.limine_dropin}",
+        f"sudo -- omarchy-boot-cmdline set {GROUP} {dropin_params('root')}",
         f"tee -- {box.dropin}",
-        "limine-mkinitcpio",
+        "sudo -- omarchy-boot-rebuild",
         # the passphrase goes last, once the boot images are built
         f"systemd-cryptenroll --wipe-slot=password {DEV}",
     )
@@ -359,8 +374,8 @@ def test_enroll_happy_path(box: Box) -> None:
     # the hooks drop-in, sorted after Omarchy's own, with the revert path in its header
     assert "hyprconf-yubikey disable" in box.dropin.read_text()
     assert sorted(p.name for p in box.mkinitcpio_d.iterdir())[-1] == box.dropin.name
-    # the cmdline through limine-entry-tool's drop-in dir, beside Omarchy's own
-    # resume.conf — the exact one line, nothing else, /etc/default/limine never named
+    # the cmdline through Omarchy's omarchy-boot-cmdline, beside its own resume group
+    # — the exact one line, nothing else, /etc/default/limine never named
     _assert_configured(box)
     assert sorted(p.name for p in box.conf_d.iterdir()) == [*box.omarchy_conf_d, DROPIN_NAME]
     assert f"{box.limine_dropin}: written" in res.stdout
@@ -624,18 +639,22 @@ def test_enroll_stops_at_the_cmdline_proof_when_the_dropin_does_not_reach_the_ke
     assert not any(c.startswith("limine-mkinitcpio") for c in box.calls)
 
 
-# limine-mkinitcpio exits 0 whatever mkinitcpio did, so a failure is its own error_msg on
-# stderr — any "ERROR:" line, the build's (:202) and the skip that builds nothing at all
-# (:104) alike — and the other a non-zero exit.
+# omarchy-boot-rebuild fails on the build's own error_msg (:202) and on limine-mkinitcpio's
+# exit; the skip that builds nothing at all (:104) still exits 0, so it is caught by its
+# "ERROR:" line.
 @pytest.mark.parametrize(
     ("mode", "said"),
-    [("fail", BUILD_FAILED), ("skipped", KERNEL_SKIPPED), ("exit1", "limine-mkinitcpio exited 1")],
+    [
+        ("fail", BUILD_FAILED),
+        ("skipped", KERNEL_SKIPPED),
+        ("exit1", "omarchy-boot-rebuild exited 1"),
+    ],
 )
 def test_rebuild_failure_dies_with_the_config_left_in_place(box: Box, mode: str, said: str) -> None:
     box.limine_mkinitcpio = mode
     res = run(box, "enroll", "--yes", "--device", DEV)
     assert res.returncode != 0 and said in res.stderr
-    assert "sudo limine-mkinitcpio" in res.stderr, "the retry is named"
+    assert "sudo omarchy-boot-rebuild" in res.stderr, "the retry is named"
     assert "Done." not in res.stdout and "Boot images rebuilt" not in res.stdout
     assert box.dropin.exists() and box.limine_dropin.read_text() == LIMINE_DROPIN
     assert "password" in slots(box) and not any("wipe-slot" in c for c in box.calls)
@@ -712,8 +731,11 @@ def test_dropin_rewrites_omarchy_hooks(box: Box) -> None:
     assert INITCPIO_INSTALL in box.dropin.read_text(), "no test seam ships into /etc"
     # Omarchy's final HOOKS: omarchy_hooks.conf + omarchy_resume.conf
     hooks = _source_dropin(box, f"{OMARCHY_HOOKS} resume")
+    # Omarchy's splash, overlay and restore are busybox runtime hooks, which a systemd
+    # initramfs never runs: Plymouth asks for the PIN, sd-btrfs-overlayfs gives a snapshot
+    # boot its overlay, and Limine restores through limine-snapper-restore instead.
     assert hooks == [
-        "base", "systemd", "plymouth", "keyboard", "autodetect", "microcode", "modconf", "kms",
+        "base", "systemd", "keyboard", "autodetect", "plymouth", "microcode", "modconf", "kms",
         "sd-vconsole", "block", "sd-encrypt", "filesystems", "fsck", "sd-btrfs-overlayfs",
     ]  # fmt: skip
     # empty elements go too, and an already-systemd HOOKS passes through untouched
@@ -721,11 +743,11 @@ def test_dropin_rewrites_omarchy_hooks(box: Box) -> None:
     assert _source_dropin(box, " ".join(hooks)) == hooks
 
 
-def test_dropin_keeps_busybox_overlay_hook_without_sd_variant(box: Box) -> None:
-    """Older limine-mkinitcpio-hook: keep the busybox hook rather than name one that does not exist."""
+def test_dropin_drops_the_overlay_without_the_sd_variant(box: Box) -> None:
+    """Older limine-mkinitcpio-hook: no overlay rather than a hook that does not exist."""
     assert run(box, "enroll", "--yes", "--device", DEV).returncode == 0
     hooks = _source_dropin(box, OMARCHY_HOOKS, sd_overlay=False)
-    assert hooks[-1] == "btrfs-overlayfs" and "sd-btrfs-overlayfs" not in hooks
+    assert hooks[-1] == "fsck" and not any("overlay" in h for h in hooks)
     assert "systemd" in hooks and "sd-encrypt" in hooks
 
 
@@ -747,10 +769,10 @@ def test_disable_removes_both_dropins(box: Box) -> None:
     calls = box.calls
     assert not box.dropin.exists() and not box.limine_dropin.exists()
     assert f"{box.limine_dropin}: removed" in res.stdout
-    assert f"sudo -- rm -f -- {box.limine_dropin}" in calls
+    assert f"sudo -- omarchy-boot-cmdline unset {GROUP}" in calls
     assert box.limine.read_text() == box.limine_file
     assert "limine-entry-tool" not in box.commands, "only enroll needs the cmdline"
-    assert "omarchy-snapshot create" in calls and "limine-mkinitcpio" in calls
+    assert "omarchy-snapshot create" in calls and "sudo -- omarchy-boot-rebuild" in calls
     assert "Boot images rebuilt" in res.stdout
     assert not any(c.startswith("systemd-cryptenroll") for c in calls)
     assert "fido2" in slots(box), "disable keeps the LUKS slot"
@@ -776,7 +798,7 @@ def test_remove_sets_a_passphrase_then_wipes_fido2_slot_then_disables(box: Box) 
         calls,
         f"systemd-cryptenroll --password {DEV}",
         f"systemd-cryptenroll --wipe-slot=fido2 {DEV}",
-        "limine-mkinitcpio",
+        "omarchy-boot-rebuild",
     )
     assert not any("wipe-slot=password" in c or "wipe-slot=recovery" in c for c in calls)
     assert "limine-entry-tool" not in box.commands, "only enroll needs the cmdline"

@@ -5,20 +5,22 @@
 Closes two desktop-portal holes that let any app, sandboxed or not, reach past its own windows:
 
 - **Input capture, off for every app.** Hyprland's portal backend gives keyboard and pointer
-  capture to any app that asks, with no prompt (xdg-desktop-portal-hyprland 1.4.1,
+  capture to any app that asks, with no prompt (xdg-desktop-portal-hyprland 1.5.0,
   `src/portals/InputCapture.cpp:241-273,429-440`), and the portal frontend adds none
   (xdg-desktop-portal 1.22.1, `src/input-capture.c`). An app sets an invisible barrier on a screen
   edge; once your pointer crosses it, the cursor is gone and your keystrokes go to that app until
   it lets go. Only screen-edge sharing tools (Deskflow, Synergy) use it. The fix is xdg-desktop-portal's
   own per-user config, `~/.config/xdg-desktop-portal/hyprland-portals.conf`: the portal reads the one
-  highest-precedence file, `~/.config` first (`portals.conf(5)`), so ours is the `hyprland` package's
-  `/usr/share/xdg-desktop-portal/hyprland-portals.conf` plus
-  `org.freedesktop.impl.portal.InputCapture=none` ("do not provide", same page) — rebuilt on any run
-  that finds the packaged file changed, so its routing never drifts.
+  highest-precedence file, `~/.config` first (`portals.conf(5)`), so ours is Omarchy's own
+  (`config/xdg-desktop-portal/hyprland-portals.conf`, which it also seeds through `/etc/skel`: Files
+  for Open/Save dialogs, gnome-keyring for secrets) plus `org.freedesktop.impl.portal.InputCapture=none`
+  ("do not provide", same page) — rebuilt on any run that finds Omarchy's changed, so its routing
+  never drifts. A copy of Omarchy's (the same lines in any order, as its migrations leave it) is
+  taken over.
 - **Screen sharing asks every time.** Omarchy seeds `allow_token_by_default = true` in
   `~/.config/hypr/xdph.conf` (`config/hypr/xdph.conf:2`), so a share you approve once hands that app
   a token to resume sharing later with no picker. That line is set to `false`, xdph's own default
-  (`src/core/PortalManager.cpp:76`); the rest of the file is left as it is.
+  (`src/core/PortalManager.cpp:79`); the rest of the file is left as it is.
 
 Both daemons read their config once at start (`default/agents/skills/omarchy/hyprland.md:31`) and
 Omarchy has no restart for either, so a run that changed something restarts them with
@@ -26,7 +28,7 @@ Omarchy has no restart for either, so a run that changed something restarts them
 
 ## Requires
 
-The `hyprland` package's portal config and Omarchy's `xdph.conf`, both in a stock Omarchy. No
+Omarchy's portal config and `xdph.conf` seeds, both in a stock Omarchy. No
 packages, no `sudo`, no prompt.
 
 ## Install alone
@@ -46,9 +48,9 @@ line on each run saying what to add to its `[preferred]` group.
 
 ## Undo
 
-`bash ~/.hyprconf/modules/portals/install undo` deletes our `hyprland-portals.conf` (never one of
-yours) and its directory if that leaves it empty, puts `allow_token_by_default` back to `true` when
+`bash ~/.hyprconf/modules/portals/install undo` puts Omarchy's own `hyprland-portals.conf` back over
+ours (never over one of yours), puts `allow_token_by_default` back to `true` when
 Omarchy's seed has it so, and restarts the portals once.
 
-## Verified against Omarchy 4.5.0-3
-xdg-desktop-portal 1.22.1, xdg-desktop-portal-hyprland 1.4.1, `hyprland` 0.56.2's packaged portal config.
+## Verified against Omarchy 4.6.0-1
+xdg-desktop-portal 1.22.1, xdg-desktop-portal-hyprland 1.5.0.

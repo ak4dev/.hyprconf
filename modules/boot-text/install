@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# hyprconf/boot-text — the scrolling boot log in place of Omarchy's splash: one Limine drop-in, then a rebuild.
-# No Omarchy command shows the log (`omarchy commands --json`, 4.5.0-3: the plymouth group picks themed screens only).
-# The drop-in is the shape of install/hardware/asus/fix-asus-ptl-display-backlight.sh; the rebuild, migrations/1791581004.sh's.
+# hyprconf/boot-text — the scrolling boot log in place of Omarchy's splash: three kernel parameters, then a rebuild,
+# through Omarchy's own boot tools, as its hardware fixes do (install/hardware/asus/fix-asus-ptl-display-backlight.sh:11).
+# No Omarchy command shows the log (`omarchy commands --json`, 4.6.0-1: the plymouth group picks themed screens only).
 # Usage: install | install undo
 set -euo pipefail
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
-: "${_HYPRCONF_LIMINE_CONF_D:=/etc/limine-entry-tool.d}"
-src=$dir/00-hyprconf-boot-text.conf
-dst=$_HYPRCONF_LIMINE_CONF_D/00-hyprconf-boot-text.conf
+# The name is load-bearing: on Limine, sorting before omarchy-defaults is landing after it (README).
+name=00-hyprconf-boot-text
+params=(splash=verbose loglevel=4 systemd.show_status=true)
 
 can_sudo() {
     local why
@@ -20,30 +20,29 @@ can_sudo() {
     return 1
 }
 
-# With UKIs the command line is inside the boot image, so it reaches the next boot only through a rebuild.
-# limine-mkinitcpio exits 0 when a build fails (hyprconf-yubikey's header), so its output is read as well.
-# A failed build leaves the previous images on the ESP, and they still boot.
+# With UKIs the command line is inside the boot image, so it reaches the next boot only through a rebuild,
+# which fails non-zero on a kernel it could not build; the previous images stay on the ESP and still boot.
 rebuild() {
-    local out
-    if out=$(sudo -- limine-mkinitcpio 2>&1 | tee /dev/stderr) && ! grep -q -F "ERROR:" <<<"$out"; then
+    if sudo -- omarchy-boot-rebuild; then
         echo "  boot images rebuilt — $1 from the next boot"
     else
-        echo "  the boot images were not rebuilt: fix the error above, then \`sudo limine-mkinitcpio\`"
+        echo "  the boot images were not rebuilt: fix the error above, then \`sudo omarchy-boot-rebuild\`"
     fi
 }
 
 if [[ ${1:-} == undo ]]; then
-    [[ -f $dst ]] || exit 0
+    [[ -n $(omarchy-boot-cmdline get "$name") ]] || exit 0
     can_sudo undo || exit 0
-    sudo rm -f -- "$dst" || { echo "  could not remove $dst"; exit 0; }
-    echo "  removed $dst"
+    sudo -- omarchy-boot-cmdline unset "$name" || { echo "  could not remove the $name parameters"; exit 0; }
+    echo "  removed the $name kernel parameters"
     rebuild "Omarchy's splash"
     exit 0
 fi
 
-cmp -s "$src" "$dst" && exit 0
-omarchy-cmd-present limine-mkinitcpio || { echo "  no limine-mkinitcpio: this box does not boot through Limine — skipping"; exit 0; }
+[[ $(omarchy-boot-cmdline get "$name") == "${params[*]}" ]] && exit 0
+backend=$(omarchy-boot-backend --managed)
+[[ -n $backend && $backend != none ]] || { echo "  Omarchy manages no boot loader on this box — skipping"; exit 0; }
 can_sudo || exit 0
-sudo install -Dm644 -- "$src" "$dst" || { echo "  could not install $dst — skipping"; exit 0; }
-echo "  $dst installed — undo: bash $dir/install undo"
+sudo -- omarchy-boot-cmdline set "$name" "${params[@]}" || { echo "  could not set the $name parameters — skipping"; exit 0; }
+echo "  ${params[*]} on the kernel cmdline — undo: bash $dir/install undo"
 rebuild "the boot log"

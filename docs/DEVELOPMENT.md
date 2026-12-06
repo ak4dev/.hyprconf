@@ -113,7 +113,7 @@ release's `install.sh` to curl.
 ## Publishing a plugin
 
 `omarchy plugin add <url>` clones a repository and expects `manifest.json` at its root (`bin/omarchy-plugin-add`,
-Omarchy 4.5.0-3), so the monorepo cannot be added as it is. Each `modules/bar-*/plugin` folder is the whole plugin
+Omarchy 4.6.0-1), so the monorepo cannot be added as it is. Each `modules/bar-*/plugin` folder is the whole plugin
 and splits out with git's own tool, history and modes included:
 
 ```bash

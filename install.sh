@@ -82,7 +82,7 @@ done
 
 # The curl path. The checkout is cloned — or the one already there used as it
 # is, never pulled: that is --sync's job — and its own copy takes over with the
-# arguments as given; git is Omarchy's (install/omarchy-base.packages:49). `-e`:
+# arguments as given; git is Omarchy's (install/omarchy-base.packages:54). `-e`:
 # a linked worktree's .git is a file. modules/ too, or the handover execs this
 # same branch again, forever. `--depth 1`: a stranger gets the tip of the branch,
 # not the history — single-branch by implication, and --sync's `pull --ff-only`
@@ -136,7 +136,7 @@ fi
 
 # The command: a symlink, since nothing here needs rendering and it must stay
 # the file a pull updates — re-pointed only when wrong, so a re-run writes
-# nothing. ~/.local/bin is on the session PATH (default/bash/env-bootstrap:58-61).
+# nothing. ~/.local/bin is on the session PATH (default/bash/env-bootstrap:79-82).
 mkdir -p "${link%/*}"
 [[ $(readlink "$link" 2>/dev/null) == "$HERE/install.sh" ]] || ln -sfn "$HERE/install.sh" "$link"
 
@@ -154,7 +154,7 @@ omarchy-hook-install post-update "$hook" >/dev/null ||
 # The Omarchy this release was verified against — AGENTS.md's pin line, which tests/test_docs.py holds this to.
 # Any other is named on every run, the hook's included, so a drift shows on the update that brings it rather
 # than when a seam moves under a module; `omarchy-version` is Omarchy's own answer (its package version).
-verified=4.5.0-3
+verified=4.6.0-1
 omarchy=$(omarchy-version 2>/dev/null || true)
 [[ -z $omarchy || $omarchy == "$verified" ]] ||
     echo "    NOTE: this hyprconf was verified against Omarchy $verified; this is $omarchy — if a module misbehaves: hyprconf --undo <module>" >&2

@@ -39,4 +39,4 @@ three `user_pref` lines come back out of `user.js` (removed when it held nothing
 is this module's file outright — one you wrote yourself is replaced, not merged, and removed by the undo; move it aside
 first. A profile file that will not go makes the undo exit non-zero and say so, the module's own three files gone regardless.
 
-## Verified against Omarchy 4.5.0-3 — Firefox 158.0.1-1, Bash 5.3
+## Verified against Omarchy 4.6.0-1 — Bash 5.3; the userChrome rules last checked on Firefox 158.0.1-1

@@ -8,15 +8,15 @@
 // and why).
 //
 // The accessor for an installed third-party widget is `bar.shell.serviceFor
-// (<own id>)`: on Omarchy 4.5.0-3 `bar` is a Ui/PluginBarApi.qml facade
-// (shell/plugins/bar/Bar.qml:2836-2837) and its `shell` a
+// (<own id>)`: on Omarchy 4.6.0-1 `bar` is a Ui/PluginBarApi.qml facade
+// (shell/plugins/bar/Bar.qml:3164-3165) and its `shell` a
 // services/PluginShellApi.qml whose `serviceFor` answers only for ids this
-// plugin owns (PluginShellApi.qml:30-32 → shell.qml:393-402). It is NOT
+// plugin owns (PluginShellApi.qml:31-33 → shell.qml:411-420). It is NOT
 // `firstPartyServiceFor`, which is a narrow proxy over five `omarchy.*` ids
-// (shell.qml:620-631) and is what the stock `omarchy.media` widget uses on
-// itself (shell/plugins/services/media/BarWidget.qml:11). It is null until
+// (shell.qml:638-649) and is what the stock `omarchy.media` widget uses on
+// itself (shell/plugins/services/media/BarWidget.qml:10). It is null until
 // the service is up, and under a replacement bar, whose widgets get a
-// service-less entry facade (Bar.qml:358-362); every cell then shows the
+// service-less entry facade (Bar.qml:402-406); every cell then shows the
 // blank/zero it shows before the first line arrives.
 //
 // Glyphs are the widget's own (the feeders emit numbers only): microchip
@@ -58,6 +58,9 @@ BarWidget {
   readonly property string gpuVramUsed: root.feed ? root.feed.gpuVramUsed : ""
   readonly property string gpuVramTotal: root.feed ? root.feed.gpuVramTotal : ""
   readonly property string gpuTooltip: root.feed ? root.feed.gpuTooltip : ""
+  // The bar shows and keeps a tooltip only while its target says it is hovered
+  // (Bar.qml:615-617, 1729, 1782), as stock widgets do.
+  readonly property bool tooltipHovered: visible && opacity > 0 && gpuMouse.containsMouse
 
   readonly property string glyphCpu: "\u{F2DB}"
   readonly property string glyphGpu: "\u{F08AE}"
@@ -150,6 +153,7 @@ BarWidget {
         : ""
 
       MouseArea {
+        id: gpuMouse
         anchors.fill: parent
         hoverEnabled: true
         onEntered: if (root.bar && root.gpuTooltip !== "") root.bar.showTooltip(root, root.gpuTooltip)
