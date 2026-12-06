@@ -105,8 +105,11 @@ _nvidia_stream() {
                 seen++
                 if (seen < n) next
                 seen = 0
-                t_json = (b_temp ~ /^[0-9]+$/) ? b_temp + 0 : "null"
-                t_tip  = (b_temp ~ /^[0-9]+$/) ? b_temp "°" : "n/a"
+                # Driver 620 prints temperature.gpu with decimals (37.71), so
+                # round half up, as the sysfs paths do.
+                t_ok   = (b_temp ~ /^[0-9]+(\.[0-9]+)?$/)
+                t_json = t_ok ? int(b_temp + 0.5) : "null"
+                t_tip  = t_ok ? int(b_temp + 0.5) "°" : "n/a"
                 p_tip  = (b_power ~ /^[0-9.]+$/) ? sprintf(" | Power %.0fW", b_power) : ""
                 vu = sprintf("%.1f", b_used / 1024)
                 vt = sprintf("%.1f", b_total / 1024)

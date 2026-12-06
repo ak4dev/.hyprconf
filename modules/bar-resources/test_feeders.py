@@ -411,6 +411,14 @@ def test_nvidia_memory_tie_broken_by_util_then_index(box: Box) -> None:
     assert [ln["index"] for ln in _gpu(box, nvidia=fake)] == [1, 0]
 
 
+@pytest.mark.parametrize("raw,temp", [("40", 40), ("37.71", 38), ("37.49", 37)])
+def test_nvidia_temp_is_rounded_to_whole_degrees(box: Box, raw: str, temp: int) -> None:
+    # Driver 620 prints temperature.gpu with decimals; older ones print whole degrees.
+    line = _gpu(box, nvidia=_fake_nvidia_smi(1, [f"0, NVIDIA T, 1, 10.0, {raw}, 100, 8192"]))[0]
+    assert line["temp"] == temp
+    assert f"| Temp {temp}° |" in line["tooltip"]
+
+
 def test_nvidia_unknown_temp_and_power_are_dropped(box: Box) -> None:
     fake = _fake_nvidia_smi(1, ["0, NVIDIA T, 1, [N/A], [N/A], 100, 8192"])
     line = _gpu(box, nvidia=fake)[0]
