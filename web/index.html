@@ -2,279 +2,36 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#010e0a" />
     <title>.hyprconf — An overlay for Omarchy</title>
-    <meta
-      name="description"
-      content=".hyprconf is an overlay for Omarchy — one command layers hyprconf's hotkeys, look'n'feel, monitor presets, bar widgets and theme reach onto a stock Omarchy install, always through Omarchy's own tools. A personal setup, shared as-is."
-    />
-    <meta property="og:title" content=".hyprconf — An overlay for Omarchy" />
-    <meta
-      property="og:description"
-      content="One command layers hyprconf's hotkeys, look'n'feel, monitor presets, bar widgets and theme reach onto a stock Omarchy install, always through Omarchy's own tools. A personal setup, shared as-is."
-    />
-    <meta property="og:type" content="website" />
+    <meta name="description" content="One command layers hyprconf's hotkeys, look'n'feel, monitor presets, bar widgets and theme reach onto a stock Omarchy install, always through Omarchy's own tools. A personal setup, shared as-is." />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <style>
-      /* Self-contained: system fonts only, no external requests, no JS.
-         Palette: mint + cyan on near-black. */
-      :root {
-        --bg: #010e0a;
-        --panel: #04160e;
-        --panel-2: #061c12;
-        --line: #0c3524;
-        --line-soft: rgba(0, 229, 160, 0.16);
-        --fg: #a7f3d0;
-        --fg-dim: #6fae95;
-        --fg-bright: #e4fff3;
-        --accent: #00e5a0;
-        --cyan: #00d4ff;
-        --mono: ui-monospace, "JetBrains Mono", "SF Mono", "Cascadia Code",
-          Menlo, Consolas, monospace;
-        --sans: ui-sans-serif, system-ui, "Inter", -apple-system, "Segoe UI",
-          Roboto, sans-serif;
-      }
-      * { box-sizing: border-box; }
-      html { -webkit-text-size-adjust: 100%; }
-      body {
-        margin: 0;
-        color: var(--fg);
-        font-family: var(--sans);
-        line-height: 1.5;
-        background-color: var(--bg);
-        background-image:
-          radial-gradient(circle at 12% 0%, rgba(0, 212, 255, 0.06), transparent 42%),
-          radial-gradient(circle at 92% 100%, rgba(0, 229, 160, 0.07), transparent 46%),
-          linear-gradient(rgba(0, 229, 160, 0.028) 1px, transparent 1px),
-          linear-gradient(90deg, rgba(0, 229, 160, 0.028) 1px, transparent 1px);
-        background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
-      }
-      body::before {
-        content: "";
-        position: fixed;
-        inset: 0 0 auto 0;
-        height: 2px;
-        background: linear-gradient(90deg, var(--cyan), var(--accent) 55%, transparent);
-        z-index: 2;
-      }
-      code { font-family: var(--mono); font-size: 0.92em; color: var(--fg); }
-      .wrap { max-width: 840px; margin: 0 auto; padding: 1.75rem 1.25rem 2rem; }
-
-      /* ── Brand: the figlet banner from assets/banner.svg, verbatim ────── */
-      .kicker {
-        font-family: var(--mono);
-        font-size: 0.72rem;
-        letter-spacing: 0.22em;
-        text-transform: uppercase;
-        color: var(--fg-dim);
-        margin: 0 0 0.5rem;
-      }
-      .sep { color: var(--accent); opacity: 0.7; padding: 0 0.2rem; }
-      /* The banner is an SVG: its text scales with the viewBox, so it fits
-         any width and can never overflow or scroll. */
-      .logo {
-        display: block;
-        width: min(100%, 588px);
-        height: auto;
-        margin: 0;
-        overflow: visible;
-        font-family: var(--mono);
-        font-size: 18px;
-        fill: var(--accent);
-        filter: drop-shadow(0 0 6px rgba(0, 229, 160, 0.45));
-      }
-      h1 {
-        margin: 0.35rem 0 0.5rem;
-        font-size: 1.15rem;
-        font-weight: 500;
-        color: var(--fg-dim);
-      }
-      .lead { max-width: 64ch; margin: 0 0 0.9rem; font-size: 0.98rem; }
-
-      /* ── Install ──────────────────────────────────────────────────────── */
-      .terminal {
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        overflow: hidden;
-        background: var(--panel);
-        box-shadow: 0 20px 50px -30px rgba(0, 0, 0, 0.9);
-      }
-      .term-head {
-        display: flex;
-        align-items: center;
-        gap: 0.4rem;
-        padding: 0.45rem 0.85rem;
-        background: var(--panel-2);
-        border-bottom: 1px solid var(--line);
-        font-family: var(--mono);
-        font-size: 0.74rem;
-        color: var(--fg-dim);
-      }
-      /* A dwindle-tiled screen, the Hyprland layout, in place of window dots. */
-      .tiles { width: 22px; height: 14px; fill: rgba(0, 229, 160, 0.12); stroke: var(--accent); stroke-width: 1; }
-      .terminal pre {
-        margin: 0;
-        padding: 0.8rem 1rem;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        font-family: var(--mono);
-        font-size: 0.95rem;
-        color: var(--fg-bright);
-      }
-      .prompt { color: var(--accent); user-select: none; margin-right: 0.5rem; }
-      .row {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.55rem;
-        margin: 0.65rem 0 1.1rem;
-        text-align: center;
-      }
-      .note { margin: 0; font-family: var(--mono); font-size: 0.78rem; color: var(--fg-dim); }
-      .btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-        padding: 0.5rem 1rem;
-        border: 1px solid var(--line-soft);
-        border-radius: 8px;
-        background: rgba(0, 229, 160, 0.05);
-        color: var(--fg-bright);
-        font-size: 0.88rem;
-        font-weight: 600;
-        text-decoration: none;
-        transition: color 0.18s ease, background 0.18s ease, border-color 0.18s ease;
-      }
-      .btn svg { width: 17px; height: 17px; color: var(--accent); transition: color 0.18s ease; }
-      .btn:hover { background: var(--accent); border-color: var(--accent); color: #010e0a; }
-      .btn:hover svg { color: #010e0a; }
-      .btn:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
-
-      /* ── Feature grid (cells joined by hairline traces) ───────────────── */
-      .features {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 1px;
-        margin: 0 0 0.55rem;
-        background: var(--line);
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        overflow: hidden;
-      }
-      .feat { background: var(--bg); padding: 0.8rem 0.95rem; }
-      .feat h2 {
-        display: flex;
-        align-items: center;
-        gap: 0.55rem;
-        margin: 0;
-        font-size: 0.92rem;
-        font-weight: 600;
-        color: var(--fg-bright);
-      }
-      .node {
-        flex: none;
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--accent);
-        box-shadow: 0 0 8px 1px rgba(0, 229, 160, 0.75);
-      }
-      .feat p {
-        margin: 0.3rem 0 0;
-        padding-left: 1.1rem;
-        color: var(--fg-dim);
-        font-size: 0.86rem;
-        line-height: 1.45;
-      }
-      .also, .foot {
-        margin: 0;
-        font-family: var(--mono);
-        font-size: 0.76rem;
-        line-height: 1.7;
-        color: var(--fg-dim);
-      }
-      .foot { margin-top: 0.7rem; }
-      .foot strong { color: var(--fg); font-weight: 600; }
-
-      @media (max-width: 560px) {
-        .wrap { padding: 1.25rem 1rem 1.5rem; }
-        .features { grid-template-columns: 1fr; }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .btn, .btn svg { transition: none; }
-      }
+      /* Self-contained: system fonts only, no external requests, no JS. */
+      body { margin: 0; background: #010e0a; color: #a7f3d0; font: 1rem/1.55 ui-sans-serif, system-ui, sans-serif; }
+      main { max-width: 680px; margin: 0 auto; padding: 2rem 1.25rem; }
+      h1 { margin: 0; font: 700 2rem ui-monospace, monospace; color: #00e5a0; }
+      code, pre { font-family: ui-monospace, monospace; }
+      pre { padding: 0.8rem 1rem; border: 1px solid #0c3524; border-radius: 8px; background: #04160e; color: #e4fff3; white-space: pre-wrap; overflow-wrap: anywhere; }
+      small, ul { color: #6fae95; }
+      a { color: #00d4ff; }
     </style>
   </head>
   <body>
-    <main class="wrap">
-      <p class="kicker">Omarchy <span class="sep">·</span> Hyprland <span class="sep">·</span> Arch Linux</p>
-      <svg class="logo" viewBox="0 0 588 150" role="img" aria-label=".hyprconf">
-        <text x="4" y="18" xml:space="preserve">         _                                        __</text>
-        <text x="4" y="42" xml:space="preserve">        | |__  _   _ _ __  _ __ ___ ___  _ __  / _|</text>
-        <text x="4" y="66" xml:space="preserve">        | '_ \| | | | '_ \| '__/ __/ _ \| '_ \| |_</text>
-        <text x="4" y="90" xml:space="preserve">       _| | | | |_| | |_) | | | (_| (_) | | | |  _|</text>
-        <text x="4" y="114" xml:space="preserve">     (_)|_| |_|\__, | .__/|_|  \___\___/|_| |_||_|</text>
-        <text x="4" y="138" xml:space="preserve">               |___/|_|</text>
-      </svg>
-      <h1>An overlay for Omarchy</h1>
-      <p class="lead">
-        One command layers hyprconf's hotkeys, look'n'feel, monitor presets, bar
-        widgets and theme reach onto a stock Omarchy install — only through
-        Omarchy's own seams: a user theme, shell plugins, hooks and the override
-        files it already reads.
-      </p>
-
-      <div class="terminal">
-        <div class="term-head" aria-hidden="true">
-          <svg class="tiles" viewBox="0 0 22 14"><rect x="0.5" y="0.5" width="12" height="13" rx="1.5"/><rect x="14.5" y="0.5" width="7" height="6" rx="1.5"/><rect x="14.5" y="7.5" width="7" height="6" rx="1.5"/></svg>
-          user@omarchy:~
-        </div>
-        <pre><code><span class="prompt" aria-hidden="true">$</span>bash &lt;(curl -fsSL --proto '=https' https://hyprconf.sh)</code></pre>
-      </div>
-      <div class="row">
-        <p class="note">Requires a running Omarchy install. Re-runs are idempotent; <code>hyprconf --sync</code> pulls updates, <code>omarchy-update</code> only re-applies.</p>
-        <p class="note">Some modules ask for <code>sudo</code> — packages, plus a Firefox policy, a udev rule and a boot drop-in under <code>/etc</code> that <code>hyprconf --undo</code> removes.</p>
-        <a class="btn" href="https://github.com/ak4dev/.hyprconf">
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
-            />
-          </svg>
-          View on GitHub
-        </a>
-      </div>
-
-      <section class="features" aria-label="Highlights">
-        <div class="feat">
-          <h2><span class="node"></span>One command</h2>
-          <p>Clones to <code>~/.hyprconf</code> and applies every module through Omarchy's own tools; a post-update hook re-applies after each <code>omarchy-update</code>.</p>
-        </div>
-        <div class="feat">
-          <h2><span class="node"></span>Bar widgets</h2>
-          <p>Omarchy's clock ticking seconds, and three shell plugins: only the workspaces in use on two lines with a Pac-Man on the one in view, the focused window's title, CPU/GPU temp and load, RAM/VRAM, up/down.</p>
-        </div>
-        <div class="feat">
-          <h2><span class="node"></span>Theme reach</h2>
-          <p>A Dracula theme in Omarchy's theme menu, and every <code>omarchy theme set</code> also lands in Firefox.</p>
-        </div>
-        <div class="feat">
-          <h2><span class="node"></span>FIDO2 boot unlock</h2>
-          <p><code>hyprconf-yubikey</code> unlocks the LUKS root with a FIDO2 key at boot — the half Omarchy's own <code>omarchy-setup-security-fido2</code> leaves out, on Omarchy's boot chain. Run by hand: <code>enroll</code> wipes the passphrase, behind a recovery key you type back.</p>
-        </div>
-      </section>
-      <p class="also">
-        Also: hotkeys with descriptions in <code>SUPER+K</code>
-        <span class="sep">·</span> monitor presets on a hotkey
-        <span class="sep">·</span> kitty with zsh + Powerlevel10k inside the terminal
-        <span class="sep">·</span> a privacy-hardened Firefox policy
-      </p>
-      <p class="foot">
-        <strong>A personal Omarchy overlay, shared as-is</strong> — no licence, no warranty;
-        feature requests and issues may not be taken.
-      </p>
+    <main>
+      <h1>.hyprconf</h1>
+      <p>An overlay for Omarchy: one command layers hotkeys, look'n'feel, monitor presets, bar widgets and theme reach onto a stock install — only through Omarchy's own seams.</p>
+      <pre><code>bash &lt;(curl -fsSL --proto '=https' https://hyprconf.sh)</code></pre>
+      <p><small>Requires a running Omarchy install. Re-runs are idempotent; <code>hyprconf --sync</code> pulls updates, <code>omarchy-update</code> only re-applies. Some modules ask for <code>sudo</code> — packages, plus a Firefox policy, a udev rule and a boot drop-in under <code>/etc</code> that <code>hyprconf --undo</code> removes.</small></p>
+      <ul>
+        <li>Bar widgets: workspaces in use, the focused window's title, CPU/GPU, RAM/VRAM, network; the clock in seconds</li>
+        <li>A Dracula theme, and every <code>omarchy theme set</code> also lands in Firefox</li>
+        <li>FIDO2 unlock of the LUKS root at boot (<code>hyprconf-yubikey</code>, run by hand)</li>
+        <li>Hotkeys listed in <code>SUPER+K</code>, monitor presets, kitty with zsh + Powerlevel10k, a privacy-hardened Firefox</li>
+      </ul>
+      <p><a href="https://github.com/ak4dev/.hyprconf">Source on GitHub</a></p>
+      <p><small>A personal setup shared as-is: no licence, no warranty, no issues.</small></p>
     </main>
   </body>
 </html>
