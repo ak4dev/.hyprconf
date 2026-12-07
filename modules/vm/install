@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# hyprconf/vm — puts `hyprconf-vm` (an Omarchy or Windows development VM) on PATH.
+# Seam: ~/.local/bin, on the session PATH (default/bash/env-bootstrap:80-81, envs:44-45; Omarchy 4.6.0-1).
+# Usage: install | install undo
+set -euo pipefail
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+tool=hyprconf-vm
+bin=$HOME/.local/bin
+
+if [[ ${1:-} == undo ]]; then
+    [[ -e $bin/$tool || -L $bin/$tool ]] || exit 0
+    rm -f "$bin/$tool"
+    echo "  $bin/$tool removed — if a GPU is bound for a VM, hand it back with: bash $dir/bin/$tool gpu-release"
+    exit 0
+fi
+
+mkdir -p "$bin"
+# readlink first: ln -sfn would give an already-correct link a new inode.
+[[ $(readlink "$bin/$tool" 2>/dev/null) == "$dir/bin/$tool" ]] ||
+    ln -sfn "$dir/bin/$tool" "$bin/$tool"

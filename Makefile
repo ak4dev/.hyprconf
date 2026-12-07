@@ -20,7 +20,7 @@ shellcheck:
 	@# to a root command. The same set tests/test_scans.py::SUDO_CALLERS pins.
 	shellcheck --include=SC2086 \
 	    modules/boot-text/install modules/firefox/install modules/keychron/install \
-	    modules/yubikey/bin/hyprconf-yubikey
+	    modules/vm/bin/hyprconf-vm modules/yubikey/bin/hyprconf-yubikey
 	@echo "shellcheck: clean"
 
 lint:

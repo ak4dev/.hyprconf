@@ -74,11 +74,12 @@ git clone --depth 1 --filter=blob:none --sparse -b stable https://github.com/ak4
 | [`shell-zsh`](modules/shell-zsh/README.md) | zsh + Powerlevel10k inside the terminal, no framework: one `source` line in `~/.zshrc`, a pinned p10k clone; installs `zsh` and two plugins — *sudo* | `bash modules/shell-zsh/install` | [`bash modules/shell-zsh/install undo`](modules/shell-zsh/README.md#undo) |
 | [`terminal-kitty`](modules/terminal-kitty/README.md) | kitty as the default terminal, once, plus two preferences as a kitty include; installs `kitty` — *sudo* | `bash modules/terminal-kitty/install` | [`bash modules/terminal-kitty/install undo`](modules/terminal-kitty/README.md#undo) |
 | [`themes`](modules/themes/README.md) | The `dracula` user theme in Omarchy's theme menu, never activated, plus extra wallpapers filed per theme | `bash modules/themes/install` | [`bash modules/themes/install undo`](modules/themes/README.md#undo) |
+| [`vm`](modules/vm/README.md) | `hyprconf-vm` on PATH: an Omarchy or Windows development VM — half the host's cores and RAM by default, an optional passed-through GPU, SSH and Moonlight without a cable; run by hand, `create` installs QEMU and, for a GPU, binds it to `vfio-pci` at boot | `bash modules/vm/install` | [`bash modules/vm/install undo`](modules/vm/README.md#undo) |
 | [`vscode`](modules/vscode/README.md) | VS Code through Omarchy's installer, `code` as the default editor once — *sudo* | `bash modules/vscode/install` | [`bash modules/vscode/install undo`](modules/vscode/README.md#undo) |
 | [`vulkan-gpu`](modules/vulkan-gpu/README.md) | `hyprconf-vulkan-gpu` on PATH: pins Vulkan (Steam/Proton) to the display GPU on a two-GPU box, run by hand | `bash modules/vulkan-gpu/install` | [`bash modules/vulkan-gpu/install undo`](modules/vulkan-gpu/README.md#undo) |
 | [`yubikey`](modules/yubikey/README.md) | `hyprconf-yubikey` on PATH: FIDO2 unlock of the LUKS root at boot; `enroll`, run by hand, writes the two `/etc` drop-ins and wipes the passphrase, behind a typed-back recovery key | `bash modules/yubikey/install` | [`bash modules/yubikey/install undo`](modules/yubikey/README.md#undo) |
 
-What it deliberately leaves alone: the login shell (no `chsh` — why, in [`shell-zsh`](modules/shell-zsh/README.md)); the body of `~/.config/kitty/kitty.conf`, `~/.bashrc`, `/usr/share/omarchy`, and everything under `/etc` except the Firefox policy (and one `policies.json.bak` of a policy it found there), the Keychron rule, the boot-text kernel-parameter drop-in and — only when you run it — `hyprconf-yubikey enroll`'s two drop-ins; installed packages (nothing is removed, ever); the active theme, Omarchy's `monitors.lua`, and every set-once choice (font, default apps, idle, widget enables) after the first run — change them with Omarchy's own commands and hyprconf will not take them back (the two it does take back, the bar off the top edge and a clock with no seconds, are in their rows above); Omarchy's keyboard-layout logic and its volume / brightness / media keys.
+What it deliberately leaves alone: the login shell (no `chsh` — why, in [`shell-zsh`](modules/shell-zsh/README.md)); the body of `~/.config/kitty/kitty.conf`, `~/.bashrc`, `/usr/share/omarchy`, and everything under `/etc` except the Firefox policy (and one `policies.json.bak` of a policy it found there), the Keychron rule, the boot-text kernel-parameter drop-in and — only when you run them — `hyprconf-yubikey enroll`'s two drop-ins and `hyprconf-vm`'s GPU drop-in; installed packages (nothing is removed, ever); the active theme, Omarchy's `monitors.lua`, and every set-once choice (font, default apps, idle, widget enables) after the first run — change them with Omarchy's own commands and hyprconf will not take them back (the two it does take back, the bar off the top edge and a clock with no seconds, are in their rows above); Omarchy's keyboard-layout logic and its volume / brightness / media keys.
 
 ## Scripts
 
@@ -95,6 +96,7 @@ git clone --depth 1 --filter=blob:none --sparse -b stable https://github.com/ak4
 
 **`reskate`** — puts [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) — the community launcher and runtime that play EA's skate. offline, on community servers and with mods, without EA's launcher or its anti-cheat — in a `ReSkate` folder of its own at the root of whichever Steam library holds skate. (since 2.1 its launcher closes inside Steam's game folder), from one release pinned by version and sha256, and prints the Steam launch option to paste. From then on its launcher updates itself and, the first time, signs in to Steam to install the one skate. build it supports (about 14 GB) beside itself; in the Flatpak Steam above both run inside the game's sandbox. A library path the launch option cannot carry — anything past letters, digits, spaces and `/ . _ + -` — stops it before the download, and a ReSkate left beside `Skate.exe` from before 2.1 is named with the move it needs. It is a fan project, not EA's. Undo: the steps it prints.
 
+
 ## Sync
 
 ```bash
@@ -109,6 +111,7 @@ After `omarchy-update` the post-update hook re-applies the checkout as it stands
 
 ```bash
 hyprconf-vulkan-gpu remove  # only if you pinned a GPU — first, while the tool is still on PATH
+hyprconf-vm gpu-release    # only if you passed a GPU to a VM — first, while the tool is still on PATH; the card is the host's from the next boot
 hyprconf-yubikey remove     # only if you enrolled a key — first, while the tool is still on PATH; sets a passphrase again, both drop-ins go
 hyprconf --undo             # everything (the Firefox policy and the udev rule need sudo)
 hyprconf --undo <name>      # one module, until the next hyprconf run or omarchy-update re-applies it (the hook stays) — the same as `bash ~/.hyprconf/modules/<name>/install undo`

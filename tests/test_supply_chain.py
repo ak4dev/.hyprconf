@@ -145,3 +145,21 @@ def test_the_reskate_download_is_one_pinned_release_checked_before_it_is_unpacke
     (fetch,) = re.findall(r"\bcurl\b[^\n]*", text)
     assert "--proto '=https' --proto-redir '=https'" in fetch
     assert text.index("sha256sum --quiet -c") < text.index("bsdtar -xf")
+
+
+def test_the_vm_iso_is_omarchys_release_pinned_and_signature_checked_before_it_boots() -> None:
+    """hyprconf-vm boots a downloaded installer, so it is held like reskate's zip and
+    more: one release by version, its sha256 pinned here, Omarchy's own signature checked with
+    gpgv against the keyring omarchy-keyring installs, https on every hop — and the file takes
+    its final name, the only one QEMU is handed, only after both checks."""
+    text = code((REPO_ROOT / "modules" / "vm" / "bin" / "hyprconf-vm").read_text())
+    assert re.search(r"^iso_version=\d+\.\d+\.\d+$", text, re.M)
+    assert re.search(r"^iso_sha256=[0-9a-f]{64}$", text, re.M)
+    assert "\niso_url=https://iso.omarchy.org/omarchy-$iso_version-x86.iso\n" in text
+    assert ': "${_HYPRCONF_KEYRING:=/usr/share/pacman/keyrings/omarchy.gpg}"' in text
+    fetches = re.findall(r"\bcurl\b[^\n]*", text)
+    assert len(fetches) == 2
+    assert all("--proto '=https' --proto-redir '=https'" in f and '"$iso_url' in f for f in fetches)
+    final = text.index('mv "$iso.part" "$iso"')
+    assert text.index("sha256sum --quiet -c") < final
+    assert text.index('gpgv --keyring "$keyring" "$iso.sig" "$iso.part"') < final

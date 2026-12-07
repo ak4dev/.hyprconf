@@ -84,12 +84,15 @@ def test_every_omarchy_command_the_tree_runs_is_one_omarchy_ships() -> None:
     keeps a passing stub for ever: only a box that has Omarchy can catch it. Comments
     are dropped — they cite `omarchy-base` and `omarchy-settings`, which are not commands.
     The initramfs hooks hyprconf-yubikey's drop-in maps are names too, shipped by
-    omarchy-settings beside mkinitcpio's own (/etc/initcpio/install/omarchy-splash)."""
-    hooks = Path("/etc/initcpio/install")
+    omarchy-settings beside mkinitcpio's own (/etc/initcpio/install/omarchy-splash), and so
+    are the packages hyprconf-vm's guest installs: each an installed package here."""
+    hooks, local = Path("/etc/initcpio/install"), Path("/var/lib/pacman/local")
     gone = [
         n
         for n in omarchy_names(code)
-        if shutil.which(n, path=str(OMARCHY / "bin")) is None and not (hooks / n).is_file()
+        if shutil.which(n, path=str(OMARCHY / "bin")) is None
+        and not (hooks / n).is_file()
+        and not any(local.glob(f"{n}-[0-9]*"))
     ]
     assert not gone, f"no longer in {OMARCHY / 'bin'} or {hooks}: {gone}"
 
@@ -125,6 +128,11 @@ FETCH_EXEC_ALLOWED = (
     # scripts/reskate, at the user's request: a fetch, never an execute — one pinned release zip,
     # sha256-checked before it is unpacked (tests/test_supply_chain.py), run later by Steam
     "curl -fsSL --proto '=https' --proto-redir '=https' -o \"$tmp/reskate.zip\" \"$url\"",
+    # hyprconf-vm: a fetch, never an execute — Omarchy's release ISO and its signature,
+    # sha256-pinned and gpgv-checked against Omarchy's keyring before QEMU boots it
+    # (tests/test_supply_chain.py)
+    "curl -fL --proto '=https' --proto-redir '=https' --retry 10 -C - -o \"$iso.part\" \"$iso_url\"",
+    "curl -fsSL --proto '=https' --proto-redir '=https' -o \"$iso.sig\" \"$iso_url.sig\"",
 )
 
 
@@ -145,6 +153,7 @@ SUDO_CALLERS = {
     "modules/boot-text/install",
     "modules/firefox/install",
     "modules/keychron/install",
+    "modules/vm/bin/hyprconf-vm",
     "modules/yubikey/bin/hyprconf-yubikey",
 }
 

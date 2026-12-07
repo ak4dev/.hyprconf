@@ -1,0 +1,456 @@
+#!/usr/bin/env bash
+# hyprconf-vm — a development VM: an Omarchy (or Windows) guest under QEMU/KVM, optionally on a spare
+# GPU, reached over SSH and seen through Moonlight. Run by hand; installing only links it.
+#
+# Why not Omarchy's own: omarchy-windows-vm (4.6.0-1) is Windows in a dockurr/windows container whose
+# compose takes fixed keys only (bin/omarchy-windows-vm:753), so no GPU can join it; Omarchy has no
+# other VM tool. Everything else is Omarchy's:
+#   * the guest is the release ISO, its signature checked against Omarchy's own keyring
+#     (/usr/share/pacman/keyrings/omarchy.gpg, from omarchy-keyring) and its sha256 pinned here, and
+#     installed by the ISO's autoinstall: a FAT drive labelled CIDATA with the configurator's own files
+#     (omarchy-iso docs/autoinstall.md); its authorized_keys also turns the guest's sshd on;
+#   * inside the guest: omarchy-setup-security-passwordless-login (the disk password is asked once, at
+#     the first boot, in this tool's window; never again), omarchy-setup-security-sshd (keys only),
+#     omarchy-install-service-sunshine; then hyprconf, cloned over https and installed;
+#   * the GPU goes to vfio-pci at boot, through omarchy-boot-cmdline, an initramfs drop-in that loads
+#     vfio ahead of nvidia (Omarchy puts nvidia in the initramfs) and omarchy-boot-rebuild — the
+#     yubikey module's tools. Never at runtime: every GL/Vulkan client on the desktop (Hyprland,
+#     browsers, terminals) holds a render node of every GPU, so an unbind would hang.
+# Secrets: a private SSH key never leaves the host — `ssh` forwards an agent and, when it starts its
+# own, each use asks on this screen (ssh-add -c, Omarchy's gcr askpass); AWS only as one-hour STS
+# session credentials, never ~/.aws/credentials. QEMU runs as you, under its seccomp sandbox; root
+# acts only on what sysfs says, never on a value read back from the VM's own files.
+# Usage: hyprconf-vm create | list | gpu-release | (start, stop, ssh, aws or remove) NAME
+set -euo pipefail
+: "${_HYPRCONF_SYSFS:=/sys}"
+: "${_HYPRCONF_DEV:=/dev}"
+: "${_HYPRCONF_OVMF:=/usr/share/edk2/x64}"
+: "${_HYPRCONF_KEYRING:=/usr/share/pacman/keyrings/omarchy.gpg}"
+: "${_HYPRCONF_MKINITCPIO_D:=/etc/mkinitcpio.conf.d}"
+: "${_HYPRCONF_ASKPASS:=/usr/lib/gcr4-ssh-askpass}"
+: "${_HYPRCONF_MEMINFO:=/proc/meminfo}"
+
+# A bump is a deliberate release: the sha256 of the ISO the signature below was checked against.
+iso_version=4.6.0
+iso_sha256=84fcde71310d0e121099653788a5e36f7d46658fcbfbb94fa7fbf4462f1b1c55
+iso_url=https://iso.omarchy.org/omarchy-$iso_version-x86.iso
+repo=https://github.com/ak4dev/.hyprconf
+data=${XDG_DATA_HOME:-$HOME/.local/share}/hyprconf-vm
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/hyprconf-vm
+vfio_cmdline=zz-hyprconf-vfio
+vfio_dropin=$_HYPRCONF_MKINITCPIO_D/zz-hyprconf-vfio.conf
+sunshine_tcp=(47984 47989 48010) sunshine_udp=(47998 47999 48000 48002 48010)
+
+die() { printf 'hyprconf-vm: %s\n' "$*" >&2; exit 1; }
+run_root() { sudo -- "$@"; }
+ask() { local r; read -rp "$2 [$3]: " r; printf -v "$1" '%s' "${r:-$3}"; }
+yes_no() { local r; read -rp "$1 [${2:-n}]: " r; [[ ${r:-${2:-n}} == [yY]* ]]; }
+interactive() { [[ -t 0 || -n ${_HYPRCONF_ASSUME_TTY:-} ]]; }
+qmp() { printf '{"execute":"qmp_capabilities"}%s' "$1" | socat - "UNIX-CONNECT:$dir/qmp.sock" >/dev/null; }
+running() { [[ -f $dir/qemu.pid ]] && kill -0 "$(cat "$dir/qemu.pid")" 2>/dev/null; }
+
+# vm.conf is yours to edit, so it is parsed, never sourced, and every value is checked.
+load() {
+    name=$1 dir=$data/$1
+    [[ $name =~ ^[a-z0-9][a-z0-9-]{0,30}$ && -f $dir/vm.conf ]] || die "no VM named '$name' (hyprconf-vm list)"
+    os="" cores="" mem="" gpu="" port="" user="" lan="" agent_keys="" hardened=0 installed=0
+    local k v
+    while IFS='=' read -r k v; do
+        case $k in os | cores | mem | gpu | port | user | lan | agent_keys | hardened | installed) printf -v "$k" '%s' "$v" ;; esac
+    done < "$dir/vm.conf"
+    [[ $os == omarchy || $os == windows ]] || die "$dir/vm.conf: os"
+    [[ $cores =~ ^[1-9][0-9]*$ && $mem =~ ^[1-9][0-9]*$ && $port =~ ^[1-9][0-9]{3,4}$ ]] || die "$dir/vm.conf: cores, mem or port"
+    [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "$dir/vm.conf: user"
+    [[ -z $gpu || $gpu =~ ^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$ ]] || die "$dir/vm.conf: gpu"
+    [[ -z $lan || $lan =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$ ]] || die "$dir/vm.conf: lan"
+    [[ $agent_keys =~ ^[A-Za-z0-9._,-]*$ ]] || die "$dir/vm.conf: agent_keys"
+}
+save() {
+    printf '%s\n' "os=$os" "cores=$cores" "mem=$mem" "gpu=$gpu" "port=$port" "user=$user" "lan=$lan" \
+        "agent_keys=$agent_keys" "hardened=$hardened" "installed=$installed" > "$dir/vm.conf"
+}
+
+# ---------------------------------------------------------------- the GPU, from sysfs alone
+pci() { printf '%s/bus/pci/devices/%s' "$_HYPRCONF_SYSFS" "$1"; }
+driver_of() { basename "$(readlink -f "$(pci "$1")/driver")"; }
+group_of() { basename "$(readlink -f "$(pci "$1")/iommu_group")"; }
+members() { ls "$_HYPRCONF_SYSFS/kernel/iommu_groups/$(group_of "$1")/devices"; }
+# Display controllers no connected output hangs off: never one your monitors are on.
+spare_gpus() {
+    local d c card busy=""
+    for c in "$_HYPRCONF_SYSFS"/class/drm/card*-*; do
+        [[ -f $c/status && $(cat "$c/status") == connected ]] || continue
+        card=${c##*/}
+        busy+=" $(basename "$(readlink -f "$_HYPRCONF_SYSFS/class/drm/${card%%-*}/device")")"
+    done
+    for d in "$_HYPRCONF_SYSFS"/bus/pci/devices/*; do
+        [[ $(cat "$d/class") == 0x03* && " $busy " != *" ${d##*/} "* ]] && echo "${d##*/}"
+    done
+}
+gpu_count() { local d n=0; for d in "$_HYPRCONF_SYSFS"/bus/pci/devices/*; do [[ $(cat "$d/class") == 0x03* ]] && ((++n)); done; echo "$n"; }
+# The whole IOMMU group goes to the guest, so it must hold the card's own functions and nothing else.
+gpu_ids() {
+    local m ids=()
+    for m in $(members "$1"); do
+        [[ ${m%.*} == "${1%.*}" ]] || die "$1 shares its IOMMU group with $m — it cannot be passed through alone"
+        ids+=("$(cut -c3- "$(pci "$m")/vendor"):$(cut -c3- "$(pci "$m")/device")")
+    done
+    local IFS=,; echo "${ids[*]}"
+}
+gpu_bound() { local m; for m in $(members "$1"); do [[ $(driver_of "$m") == vfio-pci ]] || return 1; done; }
+bind_at_boot() {
+    echo "Handing $1 to vfio-pci from the next boot (omarchy-boot-cmdline, an initramfs drop-in, omarchy-boot-rebuild):"
+    run_root omarchy-boot-cmdline set "$vfio_cmdline" "vfio-pci.ids=$(gpu_ids "$1")"
+    # Prepended, so vfio claims the card before the nvidia modules Omarchy loads in the initramfs.
+    printf '# hyprconf-vm: vfio first, so vfio-pci.ids claims the passthrough GPU before its own driver\nMODULES=(vfio_pci vfio vfio_iommu_type1 "${MODULES[@]}")\n' |
+        run_root tee -- "$vfio_dropin" >/dev/null
+    run_root omarchy-boot-rebuild
+}
+
+# ---------------------------------------------------------------- create
+fetch_iso() {
+    local iso=$cache/omarchy-$iso_version-x86.iso keyring
+    mkdir -p "$cache"
+    if [[ ! -f $iso ]]; then
+        curl -fL --proto '=https' --proto-redir '=https' --retry 10 -C - -o "$iso.part" "$iso_url"
+        curl -fsSL --proto '=https' --proto-redir '=https' -o "$iso.sig" "$iso_url.sig"
+        echo "$iso_sha256  $iso.part" | sha256sum --quiet -c || { rm -f "$iso.part"; die "the ISO's sha256 is not the pinned one — deleted"; }
+        keyring=$(mktemp)
+        gpg --dearmor < "$_HYPRCONF_KEYRING" > "$keyring"
+        if ! gpgv --keyring "$keyring" "$iso.sig" "$iso.part"; then rm -f "$keyring" "$iso.part"; die "the ISO's signature is not Omarchy's — deleted"; fi
+        rm -f "$keyring"
+        mv "$iso.part" "$iso"
+    fi
+    echo "$iso"
+}
+# The ISO's autoinstall files (omarchy-iso docs/autoinstall.md, the shape of its own CI's in
+# test/integration.d/base-test.sh): the disk wiped whole and LUKS-encrypted with your password.
+seed_omarchy() {
+    local s=$dir/seed bytes=$(($1 * 1024 * 1024 * 1024)) mib=$((1024 * 1024)) zone
+    mkdir -m 700 "$s"
+    zone=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
+    PW=$pw HASH=$(openssl passwd -6 -stdin <<< "$pw") jq -n --arg u "$user" \
+        '{encryption_password: env.PW, root_enc_password: env.HASH,
+          users: [{enc_password: env.HASH, groups: [], sudo: true, username: $u}]}' > "$s/user_credentials.json"
+    PW=$pw jq -n --arg host "$name" --arg tz "${zone:-UTC}" --argjson esp $((2048 * mib)) --argjson main $((bytes - 2049 * mib - mib)) '
+      def part($start; $size): {sector_size: {unit: "B", value: 512}, unit: "B", value: $size} as $s
+        | {start: {sector_size: {unit: "B", value: 512}, unit: "B", value: $start}, size: $s};
+      {"app_config": null, "archinstall-language": "English", "auth_config": {},
+       "audio_config": {audio: "pipewire"}, "bootloader_config": {bootloader: "Limine", uki: false, removable: false},
+       "custom_commands": [],
+       "omarchy_install": {mode: "full_disk", defer_provisioning: false, target_mount: "/mnt",
+         boot: {esp_mount: "/boot", esp_path: "/EFI/limine", efi_binary: "limine_x64.efi", enable_fallback: true},
+         storage: {kernel: "linux-omarchy"}},
+       "disk_config": {config_type: "default_layout", device_modifications: [{device: "/dev/vda", wipe: true, partitions: [
+         ({btrfs: [], dev_path: null, flags: ["boot", "esp"], fs_type: "fat32", mount_options: [], mountpoint: "/boot",
+           obj_id: "ea21d3f2-82bb-49cc-ab5d-6f81ae94e18d", status: "create", type: "primary"} + part(1048576; $esp)),
+         ({btrfs: [{mountpoint: "/", name: "@"}, {mountpoint: "/home", name: "@home"}, {mountpoint: "/var/log", name: "@log"},
+                   {mountpoint: "/var/cache/pacman/pkg", name: "@pkg"}],
+           dev_path: null, flags: [], fs_type: "btrfs", mount_options: ["noatime", "compress=zstd:1"], mountpoint: null,
+           obj_id: "8c2c2b92-1070-455d-b76a-56263bab24aa", status: "create", type: "primary"} + part($esp + 1048576; $main))]}],
+         disk_encryption: {encryption_type: "luks", lvm_volumes: [], iter_time: 2000,
+           partitions: ["8c2c2b92-1070-455d-b76a-56263bab24aa"], encryption_password: env.PW}},
+       "hostname": $host, "kernels": ["linux-omarchy"], "network_config": {type: "iso"}, "ntp": true,
+       "parallel_downloads": 8, "script": null, "services": [], "swap": true, "timezone": $tz,
+       "locale_config": {kb_layout: "us", sys_enc: "UTF-8", sys_lang: "en_US.UTF-8"},
+       "mirror_config": {custom_repositories: [], custom_servers: [{url: "https://mirror.omarchy.org/$repo/os/$arch"},
+         {url: "https://mirror.rackspace.com/archlinux/$repo/os/$arch"}, {url: "https://geo.mirror.pkgbuild.com/$repo/os/$arch"}], mirror_regions: {}, optional_repositories: []},
+       "packages": ["base-devel", "git", "omarchy-keyring", "omarchy-settings", "omarchy"],
+       "profile_config": {gfx_driver: null, greeter: null, profile: {}}, "version": "3.0.9"}' > "$s/user_configuration.json"
+    # A released ISO reads this to know the install is encrypted, for its autologin and boot checks.
+    echo true > "$s/user_encrypt_installation.txt"
+    cp "$dir/authorized_keys" "$s/authorized_keys"
+    pack CIDATA
+}
+# Windows Setup reads autounattend.xml off any removable drive: a local account, no Microsoft
+# account, then OpenSSH for your keys and Sunshine from winget, inside the guest.
+seed_windows() {
+    local s=$dir/seed
+    mkdir -m 700 "$s"
+    cp "$dir/authorized_keys" "$s/authorized_keys"
+    cat > "$s/hyprconf-vm.ps1" <<'PS1'
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Copy-Item "$PSScriptRoot\authorized_keys" "$env:ProgramData\ssh\administrators_authorized_keys"
+icacls "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant Administrators:F /grant SYSTEM:F
+Set-Service sshd -StartupType Automatic; Start-Service sshd
+(Get-Content "$env:ProgramData\ssh\sshd_config") -replace '^#?PasswordAuthentication .*', 'PasswordAuthentication no' | Set-Content "$env:ProgramData\ssh\sshd_config"
+Restart-Service sshd
+winget install --id LizardByte.Sunshine -e --silent --accept-source-agreements --accept-package-agreements
+PS1
+    local x='processorArchitecture="amd64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS"'
+    local lab='reg add HKLM\SYSTEM\Setup\LabConfig /t REG_DWORD /d 1 /f /v'
+    local u p
+    u=$(xml "$user") p=$(xml "$pw")
+    cat > "$s/autounattend.xml" <<XML
+<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+ <settings pass="windowsPE">
+  <component name="Microsoft-Windows-International-Core-WinPE" $x><SetupUILanguage><UILanguage>en-US</UILanguage></SetupUILanguage><InputLocale>en-US</InputLocale><SystemLocale>en-US</SystemLocale><UILanguage>en-US</UILanguage><UserLocale>en-US</UserLocale></component>
+  <component name="Microsoft-Windows-Setup" $x>
+   <RunSynchronous>
+    <RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>$lab BypassTPMCheck</Path></RunSynchronousCommand>
+    <RunSynchronousCommand wcm:action="add"><Order>2</Order><Path>$lab BypassSecureBootCheck</Path></RunSynchronousCommand>
+   </RunSynchronous>
+   <DiskConfiguration><Disk wcm:action="add"><DiskID>0</DiskID><WillWipeDisk>true</WillWipeDisk>
+    <CreatePartitions>
+     <CreatePartition wcm:action="add"><Order>1</Order><Type>EFI</Type><Size>300</Size></CreatePartition>
+     <CreatePartition wcm:action="add"><Order>2</Order><Type>MSR</Type><Size>16</Size></CreatePartition>
+     <CreatePartition wcm:action="add"><Order>3</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+    </CreatePartitions>
+    <ModifyPartitions>
+     <ModifyPartition wcm:action="add"><Order>1</Order><PartitionID>1</PartitionID><Format>FAT32</Format></ModifyPartition>
+     <ModifyPartition wcm:action="add"><Order>2</Order><PartitionID>3</PartitionID><Format>NTFS</Format><Letter>C</Letter></ModifyPartition>
+    </ModifyPartitions>
+   </Disk></DiskConfiguration>
+   <ImageInstall><OSImage><InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/NAME</Key><Value>Windows 11 Pro</Value></MetaData></InstallFrom><InstallTo><DiskID>0</DiskID><PartitionID>3</PartitionID></InstallTo></OSImage></ImageInstall>
+   <UserData><AcceptEula>true</AcceptEula><ProductKey><Key>VK7JG-NPHTM-C97JM-9MPGT-3V66T</Key><WillShowUI>Never</WillShowUI></ProductKey></UserData>
+  </component>
+ </settings>
+ <settings pass="specialize">
+  <component name="Microsoft-Windows-Shell-Setup" $x><ComputerName>$name</ComputerName></component>
+  <component name="Microsoft-Windows-Deployment" $x><RunSynchronous><RunSynchronousCommand wcm:action="add"><Order>1</Order><Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path></RunSynchronousCommand></RunSynchronous></component>
+ </settings>
+ <settings pass="oobeSystem">
+  <component name="Microsoft-Windows-Shell-Setup" $x>
+   <OOBE><HideEULAPage>true</HideEULAPage><HideOnlineAccountScreens>true</HideOnlineAccountScreens><HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE><ProtectYourPC>3</ProtectYourPC></OOBE>
+   <UserAccounts><LocalAccounts><LocalAccount wcm:action="add"><Name>$u</Name><Group>Administrators</Group><Password><Value>$p</Value><PlainText>true</PlainText></Password></LocalAccount></LocalAccounts></UserAccounts>
+   <AutoLogon><Enabled>true</Enabled><Username>$u</Username><Password><Value>$p</Value><PlainText>true</PlainText></Password><LogonCount>1</LogonCount></AutoLogon>
+   <FirstLogonCommands><SynchronousCommand wcm:action="add"><Order>1</Order><CommandLine>cmd /c for %d in (D E F G H I) do if exist %d:\hyprconf-vm.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %d:\hyprconf-vm.ps1</CommandLine></SynchronousCommand></FirstLogonCommands>
+  </component>
+ </settings>
+</unattend>
+XML
+    pack HCVM
+}
+xml() { local s=${1//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; printf '%s' "${s//\"/&quot;}"; }
+# The answers hold your password: built in a folder only you read, deleted once the install is done.
+pack() {
+    (umask 077 && truncate -s 8M "$dir/seed.img")
+    mkfs.vfat -n "$1" "$dir/seed.img" >/dev/null
+    mcopy -i "$dir/seed.img" "$dir/seed"/* ::/
+    rm -rf "$dir/seed"
+}
+
+create() {
+    interactive || die "create asks its questions on a terminal: run it in one"
+    # openssl, gnupg, openssh and pciutils come with Arch's base; jq, socat and dosfstools with Omarchy's.
+    # virtio-gpu is virtio-vga's inner device, which qemu-hw-display-virtio-vga 11.1.3-1 does not pull in:
+    # without it QEMU segfaults on -device virtio-vga instead of saying so.
+    omarchy-pkg-add qemu-system-x86 qemu-img qemu-hw-display-virtio-vga qemu-hw-display-virtio-gpu qemu-ui-gtk edk2-ovmf swtpm mtools moonlight-qt
+    local total n gib disk iso="" g desc pw2 f
+    total=$(nproc)
+    gib=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' "$_HYPRCONF_MEMINFO")
+    ask os "Guest OS: omarchy or windows" omarchy
+    [[ $os == omarchy || $os == windows ]] || die "omarchy or windows"
+    ask name "Name" "$os"
+    [[ $name =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "a name is lowercase letters, digits and dashes"
+    dir=$data/$name
+    [[ ! -e $dir ]] || die "'$name' exists (hyprconf-vm remove $name)"
+    ask cores "CPU cores (of $total)" $((total / 2))
+    [[ $cores =~ ^[1-9][0-9]*$ ]] && ((cores <= total)) || die "1 to $total cores"
+    ask n "RAM in GiB (of $gib)" $((gib / 2))
+    [[ $n =~ ^[1-9][0-9]*$ ]] && ((n < gib)) || die "1 to $((gib - 1)) GiB"
+    mem=$((n * 1024))
+    ask disk "Disk in GiB" 128
+    [[ $disk =~ ^[0-9]+$ ]] && ((disk >= 64)) || die "64 GiB or more"
+    gpu=""
+    if (($(gpu_count) > 1)); then
+        for g in $(spare_gpus); do
+            desc=$(lspci -s "${g#0000:}" 2>/dev/null | cut -d' ' -f2-)
+            yes_no "Pass ${desc:-$g} through to the VM?" y && { gpu=$g; break; }
+        done
+    fi
+    [[ -z $gpu ]] || gpu_ids "$gpu" >/dev/null
+    [[ $os == windows ]] && { ask iso "Windows ISO" "$(ls -t "$HOME"/Downloads/Win*.iso 2>/dev/null | head -1)"; [[ -f $iso ]] || die "no ISO at '$iso'"; }
+    ask user "Username" "$USER"
+    [[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "a username is lowercase letters, digits, _ and -"
+    read -rsp "A new password for the VM (its login and sudo; on Omarchy it also unlocks the VM's disk): " pw; echo
+    read -rsp "Again: " pw2; echo
+    [[ -n $pw && $pw == "$pw2" ]] || die "the passwords are empty or differ"
+    keys="" agent_keys=""
+    for f in "$HOME"/.ssh/*.pub; do
+        [[ -f $f ]] && yes_no "Log in with $(awk '{ print $1, $3 }' "$f") (${f##*/})?" y && keys+=$(cat "$f")$'\n' || continue
+        [[ -f ${f%.pub} ]] && yes_no "  …and lend it to git inside the VM through a forwarded agent (the key stays here; each use asks on this screen)?" n &&
+            agent_keys+=${agent_keys:+,}${f##*/}
+    done
+    [[ -n $keys ]] || die "no SSH public key chosen: make one with ssh-keygen, then rerun"
+    agent_keys=${agent_keys//.pub/}
+    # The subnet of the default route's interface: never every private range, never Docker's bridge.
+    lan=$(ip -4 route show default 2>/dev/null | awk '{ print $5; exit }')
+    [[ -n $lan ]] && lan=$(ip -4 -o route show scope link dev "$lan" | awk '{ print $1; exit }')
+    [[ -n $lan ]] && ! yes_no "Let other machines on $lan reach its SSH and Moonlight?" n && lan=""
+    for port in $(seq 2222 2299); do ! grep -qx "port=$port" "$data"/*/vm.conf 2>/dev/null && break; done
+    hardened=0 installed=0
+    [[ $os == omarchy ]] && iso=$(fetch_iso)
+    mkdir -p "$data" && mkdir -m 700 "$dir"
+    save
+    printf '%s' "$keys" > "$dir/authorized_keys"
+    qemu-img create -q -f qcow2 "$dir/disk.qcow2" "${disk}G"
+    cp "$_HYPRCONF_OVMF/OVMF_VARS.4m.fd" "$dir/vars.fd"
+    ln -s "$(realpath "$iso")" "$dir/install.iso"
+    if [[ $os == omarchy ]]; then seed_omarchy "$disk"; else seed_windows; fi
+    unset pw pw2
+    if [[ -n $gpu ]] && ! gpu_bound "$gpu"; then
+        bind_at_boot "$gpu"
+        echo "Reboot, then: hyprconf-vm start $name — the install runs on that first start."
+        return
+    fi
+    start "$name"
+}
+
+# ---------------------------------------------------------------- start
+start() {
+    load "$1"
+    running && die "$name is already running"
+    local d other args fwd bind=127.0.0.1 g m group tcp udp
+    for d in "$data"/*/; do
+        other=$(basename "$d"); [[ $other != "$name" && -f $d/qemu.pid ]] && kill -0 "$(cat "$d/qemu.pid")" 2>/dev/null &&
+            die "$other is running: one VM at a time (Moonlight's ports, and the GPU)"
+    done
+    # SSH reaches the LAN only once the guest takes keys alone (a fresh install still takes passwords).
+    ((hardened)) && [[ -n $lan ]] && bind=0.0.0.0
+    fwd="hostfwd=tcp:$bind:$port-:22,hostfwd=tcp:127.0.0.1:47990-:47990"
+    for tcp in "${sunshine_tcp[@]}"; do fwd+=",hostfwd=tcp:$bind:$tcp-:$tcp"; done
+    for udp in "${sunshine_udp[@]}"; do fwd+=",hostfwd=udp:$bind:$udp-:$udp"; done
+    args=(-name "$name" -machine "q35,accel=kvm" -cpu host -smp "$cores" -m "${mem}M"
+        -sandbox "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny"
+        -drive "if=pflash,format=raw,readonly=on,file=$_HYPRCONF_OVMF/OVMF_CODE.4m.fd"
+        -drive "if=pflash,format=raw,file=$dir/vars.fd"
+        -drive "file=$dir/disk.qcow2,format=qcow2,if=none,id=disk,discard=unmap"
+        -netdev "user,id=net,$fwd" -usb -device usb-tablet
+        -qmp "unix:$dir/qmp.sock,server,nowait" -pidfile "$dir/qemu.pid" -serial "file:$dir/serial.log")
+    if [[ $os == omarchy ]]; then
+        args+=(-device "virtio-blk-pci,drive=disk,bootindex=1" -device "virtio-net-pci,netdev=net" -device virtio-vga)
+    else
+        args+=(-device "ich9-ahci,id=sata" -device "ide-hd,drive=disk,bus=sata.0,bootindex=1" -device "e1000e,netdev=net" -vga std)
+        mkdir -p "$dir/tpm"
+        swtpm socket --tpm2 --tpmstate "dir=$dir/tpm" --ctrl "type=unixio,path=$dir/tpm.sock" --terminate -d
+        args+=(-chardev "socket,id=tpm,path=$dir/tpm.sock" -tpmdev "emulator,id=tpm0,chardev=tpm" -device "tpm-crb,tpmdev=tpm0")
+    fi
+    if ((installed)); then
+        args+=(-display none)
+    else
+        qemu-system-x86_64 -display help | grep -qx gtk || die "the install window needs QEMU's GTK display: omarchy-pkg-add qemu-ui-gtk"
+        args+=(-display gtk -drive "file=$dir/install.iso,media=cdrom,if=none,id=cd" -device "ide-cd,drive=cd,bootindex=2"
+            -drive "file=$dir/seed.img,format=raw,if=none,id=seed" -device "usb-storage,drive=seed")
+    fi
+    if [[ -n $gpu ]]; then
+        gpu_bound "$gpu" || die "$gpu is still the host's: it goes to vfio-pci at boot — reboot first (lspci -k -s ${gpu#0000:} then says vfio-pci)"
+        group=$(group_of "$gpu")
+        [[ $group =~ ^[0-9]+$ ]] || die "no IOMMU group for $gpu"
+        for m in $(members "$gpu"); do args+=(-device "vfio-pci,host=$m"); done
+        # VFIO pins all guest memory: the lock limit is raised on this shell alone, which QEMU inherits.
+        run_root chown -- "$USER" "$_HYPRCONF_DEV/vfio/$group"
+        run_root prlimit --pid "$$" --memlock="$(((mem + 1024) * 1048576))"
+    fi
+    if [[ $lan && $bind == 0.0.0.0 ]]; then
+        run_root ufw allow in proto tcp from "$lan" to any port "$port" comment hyprconf-vm >/dev/null
+        for tcp in "${sunshine_tcp[@]}"; do run_root ufw allow in proto tcp from "$lan" to any port "$tcp" comment hyprconf-vm >/dev/null; done
+        for udp in "${sunshine_udp[@]}"; do run_root ufw allow in proto udp from "$lan" to any port "$udp" comment hyprconf-vm >/dev/null; done
+    fi
+    setsid -f qemu-system-x86_64 "${args[@]}" > "$dir/qemu.log" 2>&1
+    ((installed)) && { echo "$name is starting — hyprconf-vm ssh $name; Moonlight: add PC 127.0.0.1"; return; }
+    install_guest
+}
+
+install_guest() {
+    if [[ $os == windows ]]; then
+        # The ISO's boot loader waits for a key; Enter for its first 20 seconds.
+        sleep 2
+        for _ in $(seq 20); do qmp '{"execute":"send-key","arguments":{"keys":[{"type":"qcode","data":"ret"}]}}' || true; sleep 1; done
+        echo "Windows installs itself in the window (20–40 minutes), then sets up SSH and Sunshine."
+    else
+        echo "Omarchy installs itself in the window. When the window asks for the disk password, type yours."
+    fi
+    for _ in $(seq 720); do
+        running || die "the VM stopped before it answered on SSH: $dir/qemu.log"
+        ssh -p "$port" -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$user@127.0.0.1" true 2>/dev/null && break
+        sleep 10
+    done
+    ssh-keyscan -p "$port" 127.0.0.1 > "$dir/known_hosts" 2>/dev/null
+    if [[ $os == omarchy ]]; then
+        echo "Setting up the guest (it asks for your password for sudo, and once more for the disk):"
+        local steps=("omarchy-setup-security-passwordless-login always"
+            "omarchy-setup-security-sshd --key=$(printf '%q' "$(head -1 "$dir/authorized_keys")")"
+            omarchy-install-service-sunshine
+            "{ [[ -d \$HOME/.hyprconf ]] || git clone -b stable $repo \$HOME/.hyprconf; }"
+            "\$HOME/.hyprconf/install.sh") run
+        printf -v run '%s && ' "${steps[@]}"
+        guest -t "${run% && }"
+    fi
+    hardened=1 installed=1
+    save
+    rm -f "$dir/seed.img"
+    echo "$name is installed. Moonlight: add PC 127.0.0.1, pair, and enter the PIN at https://localhost:47990"
+    [[ -n $lan ]] && echo "Restart it (hyprconf-vm stop $name; hyprconf-vm start $name) to open SSH and Moonlight to $lan."
+    yes_no "Give it one-hour AWS session credentials now?" n && aws_creds
+    return 0
+}
+
+guest() {
+    local opts=()
+    while [[ ${1:-} == -* && $1 != -- ]]; do opts+=("$1"); shift; done
+    [[ ${1:-} == -- ]] && shift
+    ssh -p "$port" -o "UserKnownHostsFile=$dir/known_hosts" -o StrictHostKeyChecking=yes "${opts[@]}" "$user@127.0.0.1" "$@"
+}
+
+# ---------------------------------------------------------------- after
+ssh_in() {
+    load "$1"; shift
+    local k
+    if [[ -z $agent_keys ]]; then guest -- "$@"; return; fi
+    if [[ -n ${SSH_AUTH_SOCK:-} ]]; then guest -A -- "$@"; return; fi
+    sock=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/hyprconf-vm-agent.XXXXXX")
+    SSH_ASKPASS=$_HYPRCONF_ASKPASS SSH_ASKPASS_REQUIRE=force ssh-agent -D -a "$sock" > /dev/null &
+    agent=$!
+    trap 'rm -f "$sock"; kill "$agent" 2>/dev/null || true' EXIT
+    for _ in $(seq 50); do [[ -S $sock ]] && break; sleep 0.1; done
+    for k in ${agent_keys//,/ }; do [[ -f $HOME/.ssh/$k ]] && SSH_AUTH_SOCK=$sock ssh-add -q -c "$HOME/.ssh/$k"; done
+    SSH_AUTH_SOCK=$sock guest -A -- "$@"
+}
+aws_creds() {
+    command -v aws >/dev/null || die "the host has no aws CLI: omarchy-pkg-add aws-cli-v2"
+    local j
+    j=$(aws sts get-session-token --duration-seconds 3600 --output json)
+    # The profile's keys are STS's own names, snake-cased: AccessKeyId -> aws_access_key_id.
+    jq -r '"[default]", (.Credentials | del(.Expiration) | to_entries[]
+        | "aws_\(.key | gsub("(?<a>[a-z])(?<b>[A-Z])"; "\(.a)_\(.b)") | ascii_downcase) = \(.value)")' <<< "$j" |
+        guest -- 'umask 077; mkdir -p ~/.aws; cat > ~/.aws/credentials'
+    echo "AWS session credentials in $name until $(jq -r .Credentials.Expiration <<< "$j")."
+}
+stop() { load "$1"; running || die "$name is not running"; qmp '{"execute":"system_powerdown"}'; echo "$name is shutting down."; }
+remove() {
+    load "$1"
+    running && die "$name is running: hyprconf-vm stop $name"
+    interactive && yes_no "Delete $name and its disk for good?" n || die "kept"
+    rm -rf -- "$dir"
+    echo "Removed. ufw rules commented hyprconf-vm stay until no VM opens the LAN: sudo ufw status numbered"
+}
+list() {
+    local d
+    for d in "$data"/*/vm.conf; do
+        [[ -f $d ]] || continue
+        load "$(basename "$(dirname "$d")")"
+        printf '%-16s %-8s %3s cores %4s GiB  ssh %s  %s  %s\n' "$name" "$os" "$cores" $((mem / 1024)) "$port" \
+            "${gpu:-no GPU}" "$(running && echo running || echo stopped)"
+    done
+}
+gpu_release() {
+    [[ -f $vfio_dropin ]] || die "no GPU is set to go to vfio-pci at boot"
+    run_root omarchy-boot-cmdline unset "$vfio_cmdline"
+    run_root rm -f -- "$vfio_dropin"
+    run_root omarchy-boot-rebuild
+    echo "The GPU is the host's again from the next boot."
+}
+
+((EUID)) || die "run it as yourself, not root"
+case ${1:-} in
+    create) create ;;
+    start | stop | remove | aws) [[ -n ${2:-} ]] || die "usage: hyprconf-vm $1 NAME"
+        if [[ $1 == aws ]]; then load "$2"; aws_creds; else "$1" "$2"; fi ;;
+    ssh) [[ -n ${2:-} ]] || die "usage: hyprconf-vm ssh NAME [COMMAND]"; ssh_in "${@:2}" ;;
+    list) list ;;
+    gpu-release) gpu_release ;;
+    *) die "usage: hyprconf-vm create | list | gpu-release | (start, stop, ssh, aws or remove) NAME" ;;
+esac
