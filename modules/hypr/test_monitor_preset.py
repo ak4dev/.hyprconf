@@ -1,7 +1,9 @@
 """bin/hyprconf-monitor-preset: the chosen preset is copied into Omarchy's
 Hyprland toggles directory (default/hypr/toggles.lua:4,11 require_all()s it
 after monitors.lua) and the layout reloaded, which is where Omarchy re-homes
-the workspaces itself (default/hypr/monitor-workspaces.lua:695-697)."""
+the workspaces itself (default/hypr/monitor-workspaces.lua:695-697). The copy
+opens with Omarchy's off switch for the display panel's saved settings
+(default/hypr/monitor-settings.lua:16-17), which would otherwise outrank it."""
 
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ SCRIPT = MODULE / "bin" / "hyprconf-monitor-preset"
 INSTALL = MODULE / "install"
 TOGGLE = Path(".local/state/omarchy/toggles/hypr/hyprconf-monitor-preset.lua")
 PRESET = 'hl.monitor({ output = "HDMI-A-1", mode = "preferred" })\n'
+PANEL_OFF = "_G.omarchy_monitor_panel_settings = false\n"
 # Faithful to bin/omarchy-hyprland-toggle:17,30-32,54, because `stock` hands
 # its whole job over: off() is `rm -f $HOME/.local/state/omarchy/toggles/hypr/
 # $1.lua`, and `hyprctl reload` follows every action.
@@ -40,12 +43,12 @@ def _run(box, *args: str):
 
 
 def test_a_preset_is_copied_to_the_toggle_and_monitors_lua_is_untouched(box) -> None:
-    """A copy, never a link; an edit to the preset is what the next switch applies."""
+    """A copy behind the panel's off switch, never a link; an edit to the preset is what the next switch applies."""
     _cfg(box, **{"pcMonitors.bedroom.lua": PRESET, "monitors.lua": "-- omarchy auto\n"})
     res = _run(box, "bedroom")
     assert res.returncode == 0, res.stderr
     toggle = box.home / TOGGLE
-    assert toggle.is_file() and not toggle.is_symlink() and toggle.read_text() == PRESET
+    assert toggle.is_file() and not toggle.is_symlink() and toggle.read_text() == PANEL_OFF + PRESET
     monitors = box.home / ".config" / "hypr" / "monitors.lua"
     assert not monitors.is_symlink() and monitors.read_text() == "-- omarchy auto\n"
     assert ["hyprctl", "reload"] in box.calls_of("hyprctl")
@@ -54,7 +57,7 @@ def test_a_preset_is_copied_to_the_toggle_and_monitors_lua_is_untouched(box) -> 
     edited = PRESET + "-- edited on this desk\n"
     (box.home / ".config" / "hypr" / "pcMonitors.bedroom.lua").write_text(edited)
     assert _run(box, "bedroom").returncode == 0
-    assert toggle.read_text() == edited
+    assert toggle.read_text() == PANEL_OFF + edited
 
 
 def test_every_seeded_preset_is_reachable_by_its_short_name(box) -> None:
@@ -67,7 +70,7 @@ def test_every_seeded_preset_is_reachable_by_its_short_name(box) -> None:
     assert shipped, "the module ships no monitor presets"
     for label, preset in shipped.items():
         assert _run(box, label).returncode == 0, label
-        assert (box.home / TOGGLE).read_bytes() == preset.read_bytes(), label
+        assert (box.home / TOGGLE).read_bytes() == PANEL_OFF.encode() + preset.read_bytes(), label
     assert _run(box, "stock").returncode == 0
     assert not (box.home / TOGGLE).exists()
 

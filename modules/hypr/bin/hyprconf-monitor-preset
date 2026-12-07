@@ -12,10 +12,8 @@
 # hyprconf-monitor-preset.lua: the directory default/hypr/toggles.lua:4,11
 # require_all()s with reload = true, and config/hypr/hyprland.lua requires that
 # (:29) AFTER hypr.monitors (:22), so a later hl.monitor for the same output
-# wins — but for a monitor set in Omarchy's monitor panel, whose saved choice
-# loads last of all (toggles.lua:24-27). Omarchy's own
-# omarchy-hyprland-monitor-internal:7,44 writes the same directory the same
-# way. ~/.config/hypr/monitors.lua is never touched, so Omarchy's tooling keeps
+# wins. Omarchy's own omarchy-hyprland-monitor-internal:7,44 writes the same
+# directory the same way. ~/.config/hypr/monitors.lua is never touched, so Omarchy's tooling keeps
 # working on its own file.
 set -euo pipefail
 
@@ -86,8 +84,14 @@ SOURCE="$(preset_path "$1")" || die "Preset not found: $1 (see ${0##*/} --help)"
 # under a reload — and never a link: the preset stays the user's own file under
 # ~/.config/hypr, out of reach of anything Omarchy does to the toggles
 # directory (omarchy-refresh-hyprland:13-14 recreates it).
+# The copy opens with Omarchy's own off switch for the display panel's saved
+# settings (default/hypr/monitor-settings.lua:16-17, read at :27): they load
+# after this directory (toggles.lua:11,27) as connector-named rules, which
+# outrank the preset's desc: ones — a panel-saved monitor stayed lit in a preset
+# that disables it, or lost the preset's mode, bitdepth and cm. Set here, not in
+# the preset, so `stock` (the file gone) hands the panel back.
 mkdir -p "$(dirname "$TOGGLE")"
-cp -- "$SOURCE" "$TOGGLE.tmp"
+{ printf '_G.omarchy_monitor_panel_settings = false\n'; cat -- "$SOURCE"; } >"$TOGGLE.tmp"
 mv -f -- "$TOGGLE.tmp" "$TOGGLE"
 
 # The reload is all the workspaces need: Omarchy reconciles on it and on every

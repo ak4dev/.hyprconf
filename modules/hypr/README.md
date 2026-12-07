@@ -99,8 +99,11 @@ Omarchy's `input.lua` logic.
 
 `hyprconf-monitor-preset <preset>` copies the preset — one machine's desk, never a link — into
 `~/.local/state/omarchy/toggles/hypr/`, loaded after `monitors.lua` (`default/hypr/toggles.lua:4,11`), so its
-`hl.monitor` lines win and `monitors.lua` is never touched — except over a monitor you set in Omarchy's monitor panel,
-whose saved choice loads after both (`toggles.lua:24-27`, `default/hypr/monitor-settings.lua`). It then reloads — where Omarchy itself puts every workspace
+`hl.monitor` lines win and `monitors.lua` is never touched. The copy opens with
+`_G.omarchy_monitor_panel_settings = false`, Omarchy's own off switch (`default/hypr/monitor-settings.lua:16-17`) for
+the display panel's saved choices, which load after it (`toggles.lua:27`) by connector name and would outrank the
+preset's `desc:` rules — keep a monitor on that the preset disables, or drop its mode, bitdepth and `cm`. While a preset
+is active the panel's saves therefore wait; `stock` hands them back. It then reloads — where Omarchy itself puts every workspace
 back on its monitor's own block of ten (`default/hypr/monitor-workspaces.lua:695-697`), so the tool moves none — and
 issues one `dpms` wake; `-h` lists the presets it finds, and the tool's header carries the seam with its citations. Without the tool: copy one
 there and reload. A preset belongs to the machine: an edit survives re-selecting it.
